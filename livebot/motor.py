@@ -14,6 +14,7 @@ MAX_STUNDE = int(os.environ.get("LIVE_MAX_PRO_STUNDE", 3))
 MAX_ART_TAG = int(os.environ.get("LIVE_MAX_PRO_ART", 5))
 MAX_SPIEL = 1                       # ein Live-Tipp pro Spiel
 ABSTAND = 5 * 60                    # so lange Pause zwischen zwei Live-Tipps
+MAX_HIGH = 2                        # Highbets am Tag
 MIN_LIVE = .70                      # nur Live-Tipps ab dieser Chance
 VORHER_TAG = int(os.environ.get("VORHER_MAX_PRO_TAG", 4))
 TOP = {"ger.1", "eng.1", "esp.1", "ita.1", "fra.1", "uefa.champions", "ger.dfb_pokal"}
@@ -129,7 +130,7 @@ class Motor:
         """Bild zum Tipp; None, wenn das Zeichnen scheitert (die Nachricht kommt dann ohne Bild)."""
         try:
             form = self.w.form(s) if s.phase == "vor" else None
-            return bild.spiel(s, fussball.liga_land(s.kuerzel, s.liga).replace("/", " · "), N.kurz(t["text"]), t["chance"], uhr.de(s.start).strftime("%H:%M"), form, status, t.get("quote"))
+            return bild.spiel(s, fussball.liga_land(s.kuerzel, s.liga).replace("/", " · "), N.kurz(t["text"]), t["chance"], uhr.de(s.start).strftime("%H:%M"), form, status, t.get("quote"), t["einsatz"] if R.ist_high(t["einsatz"], t["art"]) else 0)
         except Exception: traceback.print_exc(); return None
 
     def eintragen(self, embed, png, **w):
@@ -142,7 +143,7 @@ class Motor:
 
     def sende(self, s, t, jetzt, infos=()):
         if self.pausiert() or R.ARTEN[t.art][1] not in N.BEREIT: return False
-        i = self.eintragen(N.tipp(s, t, infos), self.karte(s, {"text": t.text, "chance": t.chance, "quote": t.quote}), spiel=s.id, art=t.art, markt=t.markt, linie=t.linie, seite=t.seite, text=N.kurz(t.text),
+        i = self.eintragen(N.tipp(s, t, infos), self.karte(s, {"text": t.text, "chance": t.chance, "quote": t.quote, "art": t.art, "einsatz": N.einsatz(t)}), spiel=s.id, art=t.art, markt=t.markt, linie=t.linie, seite=t.seite, text=N.kurz(t.text),
                            chance=t.chance, quote=t.quote, einsatz=N.einsatz(t), zeit=jetzt, paarung=f"{s.heim.name} – {s.gast.name}", liga=s.liga, stand=s.stand, start=s.start)
         if not i: return False
         self.bildstand[i] = (s.stand, s.phase)
@@ -154,9 +155,9 @@ class Motor:
 
     def live(self, alle, jetzt):
         heute = self.tagesanfang(jetzt)
-        tipps = self.db.frage("SELECT spiel, art, zeit FROM tipps WHERE zeit>? AND art NOT IN ('vztore','tagestipp') AND art NOT LIKE 'lz_%'", min(heute, jetzt - 6 * 3600))
+        tipps = self.db.frage("SELECT spiel, art, zeit, einsatz FROM tipps WHERE zeit>? AND art NOT IN ('vztore','tagestipp') AND art NOT LIKE 'lz_%'", min(heute, jetzt - 6 * 3600))
         if sum(jetzt - t["zeit"] < 3600 for t in tipps) >= MAX_STUNDE or any(jetzt - t["zeit"] < ABSTAND for t in tipps): return
-        wahl = []
+        wahl = []; high = sum(R.ist_high(t["einsatz"], t["art"]) and t["zeit"] >= heute for t in tipps)
         for s in alle.values():
             if not s.laeuft or any(a in (s.liga + " " + s.runde).lower() for a in AUSSCHLUSS) or self.haengt(s, jetzt): continue
             meine = [t for t in tipps if t["spiel"] == s.id]
@@ -167,6 +168,9 @@ class Motor:
                 # selten + bekannte Liga + gute Quote zuerst
                 wert = t.chance + (.15 if s.kuerzel in TOP else 0) \
                     + (.15 if t.art in ("rotkarte", "comeback", "druck", "torflut", "torwart") else 0) + (.1 if t.quote and t.quote * t.chance > 1 else 0)
+                if R.ist_high(R.einsatz(t), t.art):      # Highbet: selten, nur mit Vorab-Quoten als Grundlage, dann aber zuerst
+                    if high >= MAX_HIGH or not s.quoten or s.minute > 70: continue
+                    wert += 1
                 wahl.append((wert, s, t))
         for _, s, t in sorted(wahl, key=lambda x: -x[0]):      # nur der beste Tipp der Runde
             if self.sende(s, t, jetzt): return
@@ -240,7 +244,7 @@ class Motor:
             else: erg = "kein Ergebnis verfügbar"
             self.db.setze(t["id"], status=status, fertig=jetzt, ergebnis=erg); self.gewonnen_seit.pop(t["id"], None)
             self.bildstand.pop(t["id"], None)
-            N.aendere(t["kanal"], t["nachricht"], N.fertig(json.loads(t["embed"]), status, f"{s.heim.name} {h}:{a} {s.gast.name}" if s and s.phase != "abgesagt" else ""), self.karte(s, t, status) if s else None)
+            N.aendere(t["kanal"], t["nachricht"], N.fertig(json.loads(t["embed"]), status, f"{s.heim.name} {h}:{a} {s.gast.name}" if s and s.phase != "abgesagt" else "", statistik.aktuelle_serie(self.db)), self.karte(s, t, status) if s else None)
             print(f"[Auswertung] {status}: {t['paarung']} | {t['text']} | {erg}")
 
     def stil(self, jetzt):

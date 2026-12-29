@@ -144,6 +144,19 @@ def ohne_quote(tipps):
     return aus
 
 
+HIGH_ARTEN = {"torflut", "torwart", "druck", "comeback", "rotkarte"}; HIGH_AB = .82; HIGH = 2.0
+
+
+def einsatz(t):
+    """Von 10 Einheiten, je sicherer desto mehr. Highbet (ab 2): nur Live-Tipparten, die im Rückblick ab 82 % auch so oft trafen."""
+    if t.art in HIGH_ARTEN and t.chance >= HIGH_AB: return 2.5 if t.chance >= .835 else HIGH
+    if ARTEN[t.art][1] == "LIVE": return 1.5 if t.chance >= .78 else 1.0 if t.chance >= .74 else .5
+    return 1.0 if t.quote and t.quote * t.chance >= 1.03 else .5      # vor dem Spiel ist mehr Sicherheit nicht belegt
+
+
+def ist_high(e, art): return e >= HIGH and ARTEN[art][1] == "LIVE"
+
+
 def preis_ok(t):
     """Bekannte Quote deutlich unter dem fairen Preis? Dann lohnt sich der Tipp nicht."""
     return t.quote is None or (t.quote >= 1.20 and t.quote * t.chance >= .93)

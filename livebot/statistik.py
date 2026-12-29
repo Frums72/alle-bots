@@ -28,11 +28,14 @@ def serie(erg):
 def spiel_zeile(x, s, jetzt):
     """Ein Tipp für die Tafel. s: Spiel aus dem Tagesplan, falls noch da; sonst die gemerkten Wappen."""
     w = json.loads(x["daten"] or "{}"); teile = x["paarung"].split(" – ", 1); heim, gast = teile if len(teile) == 2 else (x["paarung"], "")
-    z = dict(heim=heim, gast=gast, wh=s.heim.logo if s else w.get("wh"), wg=s.gast.logo if s else w.get("wg"), tipp=x["text"])
+    z = dict(heim=heim, gast=gast, wh=s.heim.logo if s else w.get("wh"), wg=s.gast.logo if s else w.get("wg"), tipp=x["text"] + (" · HIGHBET" if R.ist_high(x["einsatz"], x["art"]) else ""))
     if x["status"] != "offen": m = re.search(r"(\d+):(\d+)", x["ergebnis"] or ""); return {**z, "stand": m[0].replace(":", " : ") if m else "", "gut": x["status"] == "gewonnen"}
     d = uhr.de(x["start"]); live = bool(s and s.phase != "vor") or x["start"] <= jetzt
     info = ("ENDE" if s.phase in ("ende", "verl") else "PAUSE" if s.phase == "pause" else f"LIVE {s.minute}'") if s and s.phase in ("hz1", "hz2", "pause", "ende", "verl") else "LIVE" if live else d.strftime("%H:%M") if d.date() == uhr.de(jetzt).date() else d.strftime("%d.%m.")
     return {**z, "live": live, "info": info, "stand": f"{s.heim.tore} : {s.gast.tore}" if s and live else "– : –"}
+
+
+def aktuelle_serie(db): return serie([x["status"] == "gewonnen" for x in db.frage("SELECT status FROM tipps WHERE status IN ('gewonnen','verloren') ORDER BY fertig, id")])[0]
 
 
 def baue(db, jetzt, plan=None):
@@ -46,7 +49,7 @@ def baue(db, jetzt, plan=None):
     daten = dict(richtig=ok(alle), gesamt=len(alle), einheiten=einheiten(alle), serie=akt, rekord=rekord, zeiten=zeiten, offen=[spiel_zeile(x, plan.get(x["spiel"]), jetzt) for x in offen], vorbei=[spiel_zeile(x, plan.get(x["spiel"]), jetzt) for x in kurz])
     g, n = daten["richtig"], daten["gesamt"]; live = sum(x["live"] for x in daten["offen"])
     z = [f"## {N.EMOJI['red']} TREFFERQUOTE", f"### 🎯 {100 * g / n:.0f}% · {g} von {n} richtig" if n else "### 🎯 Startet mit dem ersten Ergebnis"]
-    if akt >= 2: z.append(f"🔥 **{akt} Siege in Folge**" + (" · neuer Rekord!" if akt == rekord and akt >= 5 else ""))
+    if akt >= 3: z.append(N.hot(akt) + (" · Rekord!" if akt == rekord and akt >= 5 else ""))
     if offen: z.append(f"⚡ **{live} live**, Stand unten im Bild" if live else "⏳ **Nächster Tipp** <t:%d:R>" % min(x["start"] for x in offen))
     embed = N._huelle(["\n".join(z) + f"\n-# Aktualisiert <t:{int(jetzt)}:R>"], 0xFFC83C); embed["footer"]["text"] = "Einheiten zählen nur mit Quote · 18+"
     return embed, daten, json.dumps(daten, sort_keys=True) + str(int(jetzt // 600))      # spätestens alle 10 Minuten frisch

@@ -1,7 +1,7 @@
 """Bilder für Discord: Spielstand mit echten Vereinswappen, Langzeit-Rangliste, Statistik-Tafel."""
 import functools, io, math, os
 import requests
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 ORDNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schrift")
 W, H = 1200, 675
@@ -91,10 +91,11 @@ def marke(b, x, y, gr=40):
     d.text((x + g, y), "BETTING", font=f, fill=WEISS, anchor="lm"); d.text((x + g + a, y), "LAB", font=f, fill=GOLD, anchor="lm")
 
 
-def spiel(s, liga, tipp, chance, anstoss="", form=None, status=None, quote=None):
+def spiel(s, liga, tipp, chance, anstoss="", form=None, status=None, quote=None, high=0):
     """Spielstand-Karte. status: None | gewonnen | verloren | storno. form: {'h': 'SUNSS', 'a': ...} vor dem Spiel."""
     b = _grund(_farbe(s.heim.farbe or hauptfarbe(s.heim.logo), (40, 90, 170)), _farbe(s.gast.farbe or hauptfarbe(s.gast.logo), (170, 50, 60))); d = ImageDraw.Draw(b)
     marke(b, W / 2, 52, 46)
+    if high: _pille(d, W / 2, 110, "HIGHBET", GOLD, schrift(34), 22, NACHT)
     for x, m in ((225, s.heim), (W - 225, s.gast)):
         g = wappen(m.logo, 230, m.name); b.paste(g, (x - 115, 120), g)
         t, f = _passend(d, m.name, 370, 54); d.text((x, 408), t, font=f, fill=WEISS, anchor="mm")
@@ -120,10 +121,10 @@ def spiel(s, liga, tipp, chance, anstoss="", form=None, status=None, quote=None)
         t, f = _passend(d, tipp.upper(), 660, 60); d.text((160, 577), t, font=f, fill=WEISS, anchor="lm")
         d.text((W - 76, 577), {"gewonnen": "GEWONNEN", "verloren": "VERLOREN"}.get(status, "ZURÜCK"), font=schrift(54), fill=WEISS, anchor="rm")
     else:
-        d.rounded_rectangle((40, 515, W - 40, 635), 28, fill=KARTE); t, f = _passend(d, tipp.upper(), 660 if quote else 820, 64); d.text((80, 577), t, font=f, fill=WEISS, anchor="lm")
-        for x, w, n, c in [(W - 140, f"{chance * 100:.0f}%", "CHANCE", WEISS if quote else GOLD)] + ([(W - 320, f"{quote:.2f}", "QUOTE", GOLD)] if quote else []):
-            d.text((x, 562), w, font=schrift(62), fill=c, anchor="mm"); d.text((x, 612), n, font=schrift(28), fill=GRAU, anchor="mm")
-        if quote: d.line((W - 230, 540, W - 230, 612), fill=(58, 67, 88), width=3)
+        d.rounded_rectangle((40, 515, W - 40, 635), 28, fill=GOLD if high else KARTE); t, f = _passend(d, tipp.upper(), 660 if quote or high else 820, 64); d.text((80, 577), t, font=f, fill=NACHT if high else WEISS, anchor="lm"); grau = (92, 70, 16) if high else GRAU
+        for x, w, n, c in [(W - 140, f"{chance * 100:.0f}%", "CHANCE", NACHT if high else WEISS if quote else GOLD)] + ([(W - 320, f"{high:g}/10", "EINSATZ", NACHT)] if high else [(W - 320, f"{quote:.2f}", "QUOTE", GOLD)] if quote else []):
+            d.text((x, 562), w, font=schrift(62), fill=c, anchor="mm"); d.text((x, 612), n, font=schrift(28), fill=grau, anchor="mm")
+        if quote or high: d.line((W - 230, 540, W - 230, 612), fill=(200, 150, 30) if high else (58, 67, 88), width=3)
     return _png(b)
 
 
@@ -146,13 +147,49 @@ def rangliste(titel, unter, zeilen, hervor=0, status=None):
     return _png(b)
 
 
-def _ring(gr, dick, anteil, farbe):
-    """Glatter Fortschrittsring (vierfach gezeichnet, dann verkleinert)."""
-    g = gr * 4; k = dick * 4; b = Image.new("RGBA", (g, g), (0, 0, 0, 0)); d = ImageDraw.Draw(b); d.ellipse((0, 0, g - 1, g - 1), fill=(44, 51, 68, 255)); r = (g - k) / 2
+ORANGE = (255, 122, 30)
+
+
+def _schein(b, x, y, r, farbe, st=.5):
+    """Weiches Leuchten auf den Hintergrund legen."""
+    k = 8; m = Image.new("L", (b.width // k, b.height // k)); ImageDraw.Draw(m).ellipse(((x - r * .6) / k, (y - r * .6) / k, (x + r * .6) / k, (y + r * .6) / k), fill=int(255 * st))
+    m = m.filter(ImageFilter.GaussianBlur(r * .32 / k)).resize(b.size, Image.BICUBIC); b.paste(Image.new("RGB", b.size, farbe), (0, 0), m)
+
+
+def _verlauf(gr, oben, unten):
+    z = Image.new("RGB", (1, 64)); z.putdata([tuple(int(oben[c] + (unten[c] - oben[c]) * i / 63) for c in range(3)) for i in range(64)]); return z.resize(gr, Image.BICUBIC)
+
+
+def _strahlen(b, h):
+    """Schräge Lichtstreifen wie Flutlicht."""
+    m = Image.new("L", (W, h)); d = ImageDraw.Draw(m)
+    for x, br, a in ((-120, 90, 16), (60, 34, 22), (150, 150, 10), (820, 120, 12), (1000, 40, 24), (1100, 170, 12)): d.polygon([(x + 220, 0), (x + 220 + br, 0), (x + br - 60, h), (x - 60, h)], fill=a)
+    f = Image.new("L", (1, h)); f.putdata([int(255 * (1 - y / h) ** .8) for y in range(h)]); m = ImageChops.multiply(m, f.resize((W, h))).filter(ImageFilter.GaussianBlur(3))
+    b.paste(Image.new("RGB", (W, h), WEISS), (0, 0), m)
+
+
+def _ring(gr, dick, anteil, oben, unten):
+    """Leuchtender Fortschrittsring mit Farbverlauf (vierfach gezeichnet, dann verkleinert)."""
+    g = gr * 4; k = dick * 4; spur = Image.new("L", (g, g)); d = ImageDraw.Draw(spur); d.ellipse((0, 0, g - 1, g - 1), fill=60); d.ellipse((k, k, g - k - 1, g - k - 1), fill=0)
+    m = Image.new("L", (g, g)); d = ImageDraw.Draw(m); r = (g - k) / 2
     if anteil > 0:
-        ende = -90 + 360 * min(1, anteil); d.pieslice((0, 0, g - 1, g - 1), -90, ende, fill=(*farbe, 255))
-        for w in (-90, ende): x, y = g / 2 + r * math.cos(math.radians(w)), g / 2 + r * math.sin(math.radians(w)); d.ellipse((x - k / 2, y - k / 2, x + k / 2, y + k / 2), fill=(*farbe, 255))
-    d.ellipse((k, k, g - k - 1, g - k - 1), fill=(*KARTE, 255)); return b.resize((gr, gr), Image.LANCZOS)
+        ende = -90 + 360 * min(1, anteil); d.pieslice((0, 0, g - 1, g - 1), -90, ende, fill=255); d.ellipse((k, k, g - k - 1, g - k - 1), fill=0)
+        for w in (-90, ende): x, y = g / 2 + r * math.cos(math.radians(w)), g / 2 + r * math.sin(math.radians(w)); d.ellipse((x - k / 2, y - k / 2, x + k / 2, y + k / 2), fill=255)
+    return spur.resize((gr, gr), Image.LANCZOS), m.resize((gr, gr), Image.LANCZOS), _verlauf((gr, gr), oben, unten)
+
+
+def _flamme(gr):
+    """Flamme mit Farbverlauf und hellem Kern."""
+    def kurve(p, n=24):      # aneinandergehängte Bézierbögen
+        aus = []
+        for a, b, c, e in p: aus += [tuple((1 - u) ** 3 * a[i] + 3 * (1 - u) ** 2 * u * b[i] + 3 * (1 - u) * u * u * c[i] + u ** 3 * e[i] for i in (0, 1)) for u in (q / n for q in range(n))]
+        return aus
+    aussen = kurve([((.52, .02), (.60, .20), (.88, .36), (.88, .64)), ((.88, .64), (.88, .86), (.70, .98), (.50, .98)), ((.50, .98), (.28, .98), (.12, .84), (.12, .62)), ((.12, .62), (.12, .46), (.22, .36), (.28, .24)), ((.28, .24), (.32, .34), (.35, .40), (.41, .42)), ((.41, .42), (.48, .32), (.44, .14), (.52, .02))])
+    innen = kurve([((.53, .46), (.57, .58), (.70, .64), (.70, .78)), ((.70, .78), (.70, .90), (.61, .95), (.50, .95)), ((.50, .95), (.39, .95), (.31, .89), (.31, .77)), ((.31, .77), (.31, .68), (.37, .64), (.40, .57)), ((.40, .57), (.42, .62), (.44, .64), (.47, .64)), ((.47, .64), (.51, .60), (.50, .52), (.53, .46))])
+    g = gr * 4; aus = Image.new("RGBA", (gr, gr), (0, 0, 0, 0))
+    for form, o, u in ((aussen, (255, 176, 32), (240, 52, 40)), (innen, (255, 244, 170), (255, 170, 40))):
+        m = Image.new("L", (g, g)); ImageDraw.Draw(m).polygon([(x * g, y * g) for x, y in form], fill=255); m = m.resize((gr, gr), Image.LANCZOS); aus.paste(_verlauf((gr, gr), o, u).convert("RGBA"), (0, 0), m)
+    return aus
 
 
 def _zeichen(b, x, y, gut, gr=56):
@@ -168,24 +205,35 @@ def tafel(t):
     """Trefferquote. t: dict(richtig, gesamt, einheiten, serie, rekord, zeiten=[(Name, richtig, gesamt)],
     offen/vorbei=[dict(heim, gast, wh, wg, tipp, stand, info, live, gut)])"""
     bloecke = [(n, z) for n, z in (("OFFENE TIPPS", t["offen"]), ("LETZTE ERGEBNISSE", t["vorbei"])) if z]; RH, L = 112, 12
-    h = 110 + 330 + 24 + 130 + sum(78 + len(z) * (RH + L) - L for _, z in bloecke) + 44; b = _grund((20, 70, 120), (100, 70, 10), h); d = ImageDraw.Draw(b)
-    d.text((44, 60), "TREFFERQUOTE", font=schrift(58), fill=WEISS, anchor="lm"); marke(b, W - 165, 60, 44)
-    n, g = t["gesamt"], t["richtig"]; q = g / n if n else 0; fa = lambda x: GRUEN if x >= .6 else GOLD if x >= .45 else ROT
-    y = 110; d.rounded_rectangle((40, y, W - 40, y + 330), 28, fill=KARTE); r = _ring(262, 26, q, fa(q)); b.paste(r, (80, y + 34), r)
-    d.text((211, y + 152), f"{q * 100:.0f}%" if n else "–", font=schrift(92), fill=WEISS, anchor="mm"); d.text((211, y + 212), f"{g} von {n}" if n else "Los geht's", font=schrift(32, False), fill=GRAU, anchor="mm")
+    n, g, hot = t["gesamt"], t["richtig"], t["serie"] >= 3; q = g / n if n else 0; fa = lambda x: GRUEN if x >= .6 else GOLD if x >= .45 else ROT; ton = fa(q) if n else (60, 120, 200)
+    h = 706 + sum(78 + len(z) * (RH + L) - L for _, z in bloecke) + 44; b = Image.new("RGB", (W, h), (9, 11, 17)); _schein(b, 600, 300, 620, ton, .34)
+    if hot: _schein(b, 200, 300, 430, ORANGE, .5)
+    _strahlen(b, min(h, 760)); d = ImageDraw.Draw(b); marke(b, W / 2, 62, 58)
+    # Mitte: Ring mit Leuchten
+    x, y, gr = 600, 312, 348; spur, m, v = _ring(gr, 30, q, tuple(min(255, c + 90) for c in ton), ton); gross = Image.new("L", (gr + 160, gr + 160)); gross.paste(m, (80, 80)); gross = gross.filter(ImageFilter.GaussianBlur(22)).point(lambda a: int(a * .75))
+    b.paste(Image.new("RGB", gross.size, ton), (x - gross.width // 2, y - gross.height // 2), gross); d.ellipse((x - gr / 2 + 26, y - gr / 2 + 26, x + gr / 2 - 26, y + gr / 2 - 26), fill=(13, 16, 24)); o = (x - gr // 2, y - gr // 2); b.paste(Image.new("RGB", (gr, gr), WEISS), o, spur); b.paste(v, o, m)
+    d.text((x, y - 64), "TREFFERQUOTE", font=schrift(30), fill=GRAU, anchor="mm"); d.text((x, y + 8), f"{q * 100:.0f}%" if n else "–", font=schrift(124), fill=WEISS, anchor="mm"); d.text((x, y + 84), f"{g} von {n}" if n else "Los geht's", font=schrift(36), fill=ton if n else GRAU, anchor="mm")
+    # Links: Siegesserie, ab 3 mit Flamme
+    x = 205
+    if hot:
+        f = _flamme(230); b.paste(f, (x - 115, 128), f); d.text((x, 300), str(t["serie"]), font=schrift(104 if t["serie"] < 10 else 88), fill=WEISS, anchor="mm", stroke_width=5, stroke_fill=(170, 40, 20))
+        _pille(d, x, 392, "ON FIRE" if t["serie"] >= 5 else "HOT", ORANGE, schrift(42), 26); d.text((x, 446), "SIEGE IN FOLGE", font=schrift(32), fill=WEISS, anchor="mm")
+    else: d.text((x, 282), str(t["serie"]), font=schrift(150), fill=WEISS, anchor="mm"); d.text((x, 386), "SIEG IN FOLGE" if t["serie"] == 1 else "SIEGE IN FOLGE", font=schrift(34), fill=GRAU, anchor="mm")
+    # Rechts: Rekordserie und Einheiten
+    x = W - 205; e = t["einheiten"]
+    for yy, w, c, na in ((210, str(t["rekord"]), GOLD, "REKORDSERIE"), (365, "–" if e is None else f"{e:+.2f}".replace("-", "−"), WEISS if e is None or abs(e) < .005 else GRUEN if e > 0 else ROT, "EINHEITEN")): d.text((x, yy), w, font=_passend(d, w, 260, 96)[1], fill=c, anchor="mm"); d.text((x, yy + 66), na, font=schrift(32), fill=GRAU, anchor="mm")
+    # Darunter: Heute, Woche, Monat
+    y = 520; br = (W - 80 - 40) / 3
     for i, (na, a, m) in enumerate(t["zeiten"]):
-        c = y + 75 + i * 90; p = a / m if m else 0
-        d.text((410, c - 14), na, font=schrift(40), fill=WEISS, anchor="lm"); d.text((900, c - 14), f"{a} von {m}" if m else "noch keine", font=schrift(32, False), fill=GRAU, anchor="rm"); d.text((W - 80, c - 8), f"{p * 100:.0f}%" if m else "–", font=schrift(58), fill=fa(p) if m else GRAU, anchor="rm")
-        d.rounded_rectangle((410, c + 18, 900, c + 28), 5, fill=(44, 51, 68))
-        if p: d.rounded_rectangle((410, c + 18, 410 + max(10, 490 * p), c + 28), 5, fill=fa(p))
-    y += 354; e = t["einheiten"]; br = (W - 80 - 48) / 3
-    for i, (na, w, c) in enumerate((("SIEGESSERIE", str(t["serie"]), GOLD if t["serie"] else WEISS), ("REKORD", str(t["rekord"]), WEISS), ("EINHEITEN", "–" if e is None else f"{e:+.2f}".replace("-", "−"), WEISS if e is None or abs(e) < .005 else GRUEN if e > 0 else ROT))):
-        x = 40 + i * (br + 24); d.rounded_rectangle((x, y, x + br, y + 130), 24, fill=KARTE); d.text((x + 30, y + 65), na, font=schrift(32, False), fill=GRAU, anchor="lm"); d.text((x + br - 30, y + 65), w, font=schrift(68), fill=c, anchor="rm")
-    y += 130
+        x = 40 + i * (br + 20); p = a / m if m else 0; c = fa(p) if m else GRAU; d.rounded_rectangle((x, y, x + br, y + 186), 26, fill=KARTE, outline=(48, 56, 76), width=2)
+        d.text((x + 28, y + 40), na.upper(), font=schrift(32), fill=GRAU, anchor="lm"); d.text((x + 28, y + 100), f"{p * 100:.0f}%" if m else "–", font=schrift(78), fill=WEISS if m else GRAU, anchor="lm"); d.text((x + br - 28, y + 106), f"{a} von {m}" if m else "keine Tipps", font=schrift(34), fill=c, anchor="rm")
+        d.rounded_rectangle((x + 28, y + 150, x + br - 28, y + 160), 5, fill=(48, 56, 76))
+        if p: d.rounded_rectangle((x + 28, y + 150, x + 28 + max(10, (br - 56) * p), y + 160), 5, fill=c)
+    y += 186
     for titel, z in bloecke:
         d.text((44, y + 48), titel, font=schrift(34), fill=GRAU, anchor="lm"); y += 78
         for s in z:
-            d.rounded_rectangle((40, y, W - 40, y + RH), 24, fill=KARTE); m = y + RH // 2
+            d.rounded_rectangle((40, y, W - 40, y + RH), 26, fill=KARTE, outline=(48, 56, 76), width=2); m = y + RH // 2
             for x, u, na in ((66, s["wh"], s["heim"]), (146, s["wg"], s["gast"])): w = wappen(u or "", 68, na); b.paste(w, (x, m - 34), w)
             tx, f = _passend(d, f"{s['heim']} – {s['gast']}", 610, 38, 30); d.text((244, m - 21), tx, font=f, fill=WEISS, anchor="lm"); tx, f = _passend(d, s["tipp"], 610, 34, 28); d.text((244, m + 24), tx, font=f, fill=GOLD, anchor="lm")
             if "gut" in s: d.text((W - 160, m), s["stand"], font=schrift(56), fill=WEISS, anchor="rm"); _zeichen(b, W - 104, m, s["gut"])

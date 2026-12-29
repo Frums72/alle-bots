@@ -133,6 +133,13 @@ pl = {"4": S(2, 1, "hz2", 63, id="4", start=t0 - 600)}; e_, dd, v1 = statistik.b
 assert len(dd["offen"]) == 3 and (dd["offen"][0]["stand"], dd["offen"][0]["info"]) == ("2 : 1", "LIVE 63'") and [x["gut"] for x in dd["vorbei"]] == [True, True, False] and (dd["serie"], dd["rekord"]) == (2, 2)
 pl["4"].minute = 64; assert statistik.baue(td, t0 + 60, pl)[2] != v1 and tafel_echt(dd)[:4] == b"\x89PNG"      # neue Spielminute -> Tafel wird erneuert
 assert tafel_echt(statistik.baue(speicher.Speicher(":memory:"), t0)[1])[:4] == b"\x89PNG"      # noch keine Tipps
+# Einsatz und Highbet
+from livebot import regeln as RR
+TT = lambda art, c, q=None: RR.Tipp(art, "ueber", 2.5, "", "Über 2,5 Tore", c, quote=q)
+assert [RR.einsatz(TT("torflut", c)) for c in (.70, .75, .79, .82, .84)] == [.5, 1, 1.5, 2, 2.5] and RR.einsatz(TT("ecken", .84)) == 1.5 and RR.einsatz(TT("vztore", .75)) == .5
+hs = S(2, 1, "hz2", 55); hs.quoten = {"vor_heim": 2}; assert "HIGHBET" in N.tipp(hs, TT("torflut", .83))["description"] and "**2/10**" in N.tipp(hs, TT("torflut", .83))["description"] and "HIGHBET" not in N.tipp(hs, TT("torflut", .8))["description"]
+assert "HOT · 3" in N.fertig({"description": "x"}, "gewonnen", "", 3)["description"] and "HOT" not in N.fertig({"description": "x"}, "verloren", "", 3)["description"] and "HOT" not in N.fertig({"description": "x"}, "gewonnen", "", 2)["description"]
+hh = [x for x in alle if x["einsatz"] >= 2]; assert len(hh) <= motor.MAX_HIGH and all(x["chance"] >= .82 for x in hh); print(f"{len(hh)} Highbets, Einsätze {sorted({x['einsatz'] for x in alle})}")
 # Zuordnung der Teamnamen zwischen beiden Anbietern
 w5 = wissen.Wissen(); P = lambda i, h, a: fussball.Spiel(i, "ger.1", "", t0, "vor", 0, fussball.Team("1" + i, h), fussball.Team("2" + i, a), kuerzel="ger.1")
 w5.plan = {"ger.1": [P("1", "M'gladbach", "Bayern"), P("2", "Dortmund", "Leipzig"), P("3", "Mainz", "Köln")]}

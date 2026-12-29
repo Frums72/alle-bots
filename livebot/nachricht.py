@@ -1,7 +1,7 @@
 """Discord: Nachrichten im BetLab-Stil bauen, senden und später ändern (über den Bot, nicht über Webhooks)."""
 import json, os, re, time
 import requests
-from . import bild, fussball
+from . import bild, fussball, regeln
 
 API = "https://discord.com/api/v10"
 KANAL = {"LIVE": os.environ.get("KANAL_LIVE", "1498314843088879736"), "SCHEINE": os.environ.get("KANAL_SCHEINE", "1510922301967958089"),
@@ -93,9 +93,7 @@ def kurz(text):
 def quote(t): return f"@ {t.quote:.2f}" if t.quote else f"(Quote ab {t.fair * 1.02:.2f})"
 
 
-def einsatz(t):
-    """Von 10 Einheiten: normal 0.5; 1, wenn die Quote klar über dem fairen Preis liegt."""
-    return 1.0 if t.quote and t.quote * t.chance >= 1.03 else 0.5
+einsatz = regeln.einsatz
 
 
 def _huelle(zeilen, farbe):
@@ -105,11 +103,11 @@ def _huelle(zeilen, farbe):
 
 
 def tipp(s, t, infos=()):
-    live = s.phase != "vor"; titel = "LIVE FREE BET" if live else "FREE BET DES TAGES" if t.art == "tagestipp" else "FREE BET"
+    live = s.phase != "vor"; e = einsatz(t); high = regeln.ist_high(e, t.art); titel = "LIVE HIGHBET 🔥" if high else "LIVE FREE BET" if live else "FREE BET DES TAGES" if t.art == "tagestipp" else "FREE BET"
     z = [f"{EMOJI['red']} **{titel}**", "", f"🎯 **{kurz(t.text)}** {quote(t)}", f"⚽ {s.heim.name} {s.stand if live else '-'} {s.gast.name}", f"🏆 {fussball.liga_land(s.kuerzel, s.liga).replace('/', ' / ')}"]
     if not live: z.append(f"⌚️ <t:{int(s.start)}:t>")
-    z.append(f"{EMOJI['cash']} {einsatz(t):g}/10" + (" (Live)" if live else ""))
-    return _huelle(z + [f"-# {i}" for i in list(infos)[:1]], ROT_LIVE if live else GOLD)
+    z.append(f"{EMOJI['cash']} {e:g}/10" + (" (Live)" if live else "") if not high else f"{EMOJI['cash']} **{e:g}/10** (Live)")
+    return _huelle(z + [f"-# {i}" for i in list(infos)[:1]], GOLD if high or not live else ROT_LIVE)
 
 
 def glatt(embed):
@@ -124,7 +122,10 @@ def langzeit(titel, t, liga, bis):
     return _huelle([f"{EMOJI['red']} **LANGZEIT BET**", "", f"🎯 **{titel}** {quote(t)}", f"🏆 {liga.replace('/', ' / ')}", f"⌚️ {bis}", f"{EMOJI['cash']} {einsatz(t):g}/10"], GOLD)
 
 
-def fertig(embed, status, paarung=""):
+def hot(n): return f"🔥 **{'ON FIRE' if n >= 5 else 'HOT'} · {n} Siege in Folge**"
+
+
+def fertig(embed, status, paarung="", serie=0):
     """Gleiche Nachricht wie der Tipp, nur mit Endstand und ✅✅✅✅ oder ❌❌❌❌ darunter."""
     z = [f"⚽ {paarung}" if paarung and x.startswith("⚽ ") else x for x in embed["description"].split("\n") if not x.startswith("-# ")]
-    return {**embed, "color": {"gewonnen": GRUEN, "verloren": ROT}.get(status, GRAU), "description": "\n".join(z) + f"\n\n{ENDE[status]}"}
+    return {**embed, "color": {"gewonnen": GRUEN, "verloren": ROT}.get(status, GRAU), "description": "\n".join(z) + f"\n\n{ENDE[status]}" + (f"\n{hot(serie)}" if status == "gewonnen" and serie >= 3 else "")}
