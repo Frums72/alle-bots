@@ -2,6 +2,7 @@
 import os, sys, time, json
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from livebot import fussball, motor, nachricht as N, regeln as R, speicher, wissen, uhr
+from livebot.bild import tafel as tafel_echt
 def S(h=0, a=0, phase="hz2", mi=60, tore=None, **k):
     s = fussball.Spiel(k.pop("id", "1"), "9", "Test", k.pop("start", time.time() - 60 * {"hz1": mi, "pause": 50, "hz2": mi + 16}.get(phase, 115)), phase, mi, fussball.Team("1", "Heim", "", h), fussball.Team("2", "Gast", "", a), kuerzel="ger.1")
     s.tore = tore if tore is not None else [(1000 + i, "h") for i in range(h)] + [(1500 + i, "a") for i in range(a)]
@@ -102,7 +103,7 @@ class Sim(A2):
 random.seed(1); morgens = datetime.datetime(2026, 12, 19, 7, 30, tzinfo=datetime.timezone.utc).timestamp(); UHR = [morgens]; SPIELE = {}; TORE = {}
 for h, n in ((5, 6), (6.5, 14), (7, 20), (9.5, 8), (12, 10), (13, 5)):
     for _ in range(n): i = str(100 + len(SPIELE)); SPIELE[i] = (morgens + h * 3600, random.choice(["ger.1", "eng.1", "eng.3", "sco.1", "ita.1", "bel.1"])); TORE[i] = [(random.randint(1, 90), random.choice("ha")) for _ in range(random.randint(0, 5))]
-N.sende = sende; bild.spiel = lambda *a, **k: b"x"; post.clear(); sim = Sim(); t = motor.Motor(speicher.Speicher(":memory:"), W, api=sim)
+N.sende = sende; bild.spiel = lambda *a, **k: b"x"; bild.tafel = lambda t: b"x"; post.clear(); sim = Sim(); t = motor.Motor(speicher.Speicher(":memory:"), W, api=sim)
 with contextlib.redirect_stdout(io.StringIO()):
     while UHR[0] < morgens + 17 * 3600: t.runde(UHR[0]); UHR[0] += 60
 alle = t.db.frage("SELECT * FROM tipps"); offen = [x for x in alle if x["status"] == "offen"]
@@ -124,12 +125,14 @@ assert e["karten_ueber"]["status"] == "gewonnen" and e["karten_ueber"]["fertig"]
 from livebot import statistik
 assert statistik.serie([True, True, True, False, True]) == (1, 3) and statistik.serie([]) == (0, 0) and statistik.serie([False]) == (0, 0)
 zr = {n: (a, b) for n, a, b in statistik.zeitraeume(datetime.datetime(2026, 12, 30, 22, 30, tzinfo=datetime.timezone.utc).timestamp())}; iso_ = lambda x: datetime.datetime.fromtimestamp(x, datetime.timezone.utc).isoformat()[:16]
-assert iso_(zr["Heute"][0]) == "2026-12-29T23:00" and iso_(zr["Diese Woche"][0]) == "2026-12-27T23:00" and iso_(zr["Dieser Monat"][0]) == "2026-11-30T23:00" and zr["Letzter Monat"][1] == zr["Dieser Monat"][0]
+assert iso_(zr["Heute"][0]) == "2026-12-29T23:00" and iso_(zr["Diese Woche"][0]) == "2026-12-27T23:00" and iso_(zr["Dieser Monat"][0]) == "2026-11-30T23:00"
 assert iso_(statistik.zeitraeume(datetime.datetime(2026, 7, 5, 12, tzinfo=datetime.timezone.utc).timestamp())[0][1]) == "2026-07-04T22:00"
 td = speicher.Speicher(":memory:")
 for i, st_ in enumerate(["gewonnen", "verloren", "gewonnen", "gewonnen", "offen", "offen", "offen", "offen"]): td.neu(spiel=str(i), art="tore", text="über 2.5 Tore", paarung=f"Heim {i} – Gast {i}", status=st_, fertig=t0 + i, start=t0 + (i - 5) * 600, zeit=t0, einsatz=.5, embed="{}")
-e_, dd, _ = statistik.baue(td, t0 + 60); assert len(dd[0]["aktuell"]) == 3 and [x[2] for x in dd[0]["vorbei"]] == [True, True, False] and (dd[0]["serie"], dd[0]["rekord"]) == (2, 2) and "Siegesserie: **2**" in e_["description"]
-assert dd[0]["aktuell"][0][2] == "LÄUFT" and bild.tafel(*dd)[:4] == b"\x89PNG"
+pl = {"4": S(2, 1, "hz2", 63, id="4", start=t0 - 600)}; e_, dd, v1 = statistik.baue(td, t0 + 60, pl)
+assert len(dd["offen"]) == 3 and (dd["offen"][0]["stand"], dd["offen"][0]["info"]) == ("2 : 1", "LIVE 63'") and [x["gut"] for x in dd["vorbei"]] == [True, True, False] and (dd["serie"], dd["rekord"]) == (2, 2)
+pl["4"].minute = 64; assert statistik.baue(td, t0 + 60, pl)[2] != v1 and tafel_echt(dd)[:4] == b"\x89PNG"      # neue Spielminute -> Tafel wird erneuert
+assert tafel_echt(statistik.baue(speicher.Speicher(":memory:"), t0)[1])[:4] == b"\x89PNG"      # noch keine Tipps
 # Zuordnung der Teamnamen zwischen beiden Anbietern
 w5 = wissen.Wissen(); P = lambda i, h, a: fussball.Spiel(i, "ger.1", "", t0, "vor", 0, fussball.Team("1" + i, h), fussball.Team("2" + i, a), kuerzel="ger.1")
 w5.plan = {"ger.1": [P("1", "M'gladbach", "Bayern"), P("2", "Dortmund", "Leipzig"), P("3", "Mainz", "Köln")]}

@@ -324,9 +324,12 @@ class Motor:
     def tafel(self, jetzt):
         """Eine einzige Nachricht im Kanal Trefferquote, die sich nach jedem Tipp und jeder Auswertung erneuert."""
         if "QUOTE" not in N.BEREIT: return
-        embed, daten, stand = statistik.baue(self.db, jetzt)
+        for t in self.db.frage("SELECT id, spiel FROM tipps WHERE daten IS NULL AND art NOT LIKE 'lz_%'"):      # Wappen merken: der Tagesplan ist morgen weg
+            s = self.plan.get(t["spiel"])
+            if s: self.db.setze(t["id"], daten=json.dumps({"wh": s.heim.logo, "wg": s.gast.logo}))
+        embed, daten, stand = statistik.baue(self.db, jetzt, self.plan)
         if stand == self.tafelstand: return
-        try: png = bild.tafel(*daten)
+        try: png = bild.tafel(daten)
         except Exception: traceback.print_exc(); png = None
         i = self.db.merker("tafel"); r = N.aendere("QUOTE", i, embed, png) if i else False
         if r is False:
