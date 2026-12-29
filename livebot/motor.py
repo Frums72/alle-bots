@@ -250,7 +250,9 @@ class Motor:
             pause = TAKT
             try:
                 if not offen and time.time() - geprueft > 280: offen = N.starte(); geprueft = time.time()   # wartet auf Kanal-Freigabe
-                if not self.w.stand and not espn.erreichbar(): raise espn.EspnFehler("ESPN antwortet nicht")
+                if not self.w.stand and not espn.erreichbar():
+                    # ESPN sperrt diesen Server: nicht dagegen anrennen, nur alle 6 Stunden höflich nachsehen
+                    self.status = "keine Spieldaten (ESPN sperrt diesen Server)"; print(f"[Live-Bot] {self.status}"); time.sleep(6 * 3600); continue
                 if time.time() - self.w.stand > 86400 or (self.w.stand and uhr.de(time.time()).hour == 6 and time.time() - self.w.stand > 7200): self.w.lade()
                 n, naechstes = self.runde(); self.fehler = 0; self.letzter_lauf = time.time()
                 if not n and naechstes > 70 * 60: pause = 300

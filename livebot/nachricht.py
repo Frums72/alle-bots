@@ -75,6 +75,7 @@ def starte():
         for e in d if c == 200 and isinstance(d, list) else []:
             n = (e.get("name") or "").lower()
             if n in EMOJI and e.get("available", True) and not EMOJI[n].startswith("<"): EMOJI[n] = f"<{'a' if e.get('animated') else ''}:{e['name']}:{e['id']}>"
+        if c == 200 and not EMOJI["cash"].startswith("<"): print("[Discord] Vorhandene Emojis: " + ", ".join(e.get("name") or "?" for e in d)[:900])
         print("[Discord] Emojis: " + ", ".join(f"{k} {'✅' if v.startswith('<') else 'nicht gefunden, nehme ' + v}" for k, v in EMOJI.items()))
     return len(BEREIT) == len(KANAL)
 
