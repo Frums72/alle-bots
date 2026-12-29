@@ -836,7 +836,7 @@ def send_telegram_gruppe_mit_bild(caption: str, home_logo: str = "", away_logo: 
             print(f"  [Telegram] Bild-Versand fehlgeschlagen ({resp.status_code}) – Fallback auf Text")
             send_telegram_gruppe(caption, chat_id=ziel)
     except Exception as e:
-        print(f"  [Telegram] Bild-Versand Fehler: {e} – Fallback auf Text")
+        print(f"  [Telegram] Bild-Versand Fehler: {type(e).__name__} – Fallback auf Text")
         send_telegram_gruppe(caption, chat_id=ziel)
 
 def send_discord_embed(webhook_url: str, embed: dict, wait_for_message: bool = False):
@@ -5885,7 +5885,7 @@ def bot_telegram_befehle():
                         antworten("Kein offener Tipp gefunden")
 
         except Exception as e:
-            print(f"  [Telegram-Befehle] Fehler: {e}")
+            print(f"  [Telegram-Befehle] Fehler: {type(e).__name__}")
         time.sleep(2)
 
 
@@ -6978,7 +6978,7 @@ if __name__ == "__main__":
     try:
         bot_startup_alarm()
     except Exception as e:
-        print(f"  [Startup] Alarm: {e}")
+        print(f"  [Startup] Alarm: {type(e).__name__}")
 
     global_livebot["m"] = livebot_motor.starte(pausiert=lambda: BOT_PAUSIERT)
 
