@@ -59,6 +59,16 @@ def hole(url, versuche=3, **params):
     raise EspnFehler(f"{url.rsplit('/soccer/', 1)[-1]}: {letzter}")
 
 
+def erreichbar():
+    """Ein einzelner Testabruf mit klarer Meldung im Log. True, wenn ESPN antwortet."""
+    try:
+        r = _s.get(f"{BASIS}/all/scoreboard", params={"limit": 1000}, timeout=25)
+        print(f"[ESPN] Testabruf: HTTP {r.status_code}, {len(r.content)} Bytes, Server {r.headers.get('Server', '-')}" + ("" if r.ok else f", Antwort: {' '.join(r.text[:200].split())}"))
+        return r.ok
+    except requests.RequestException as e:
+        print(f"[ESPN] Testabruf: {type(e).__name__}"); return False
+
+
 @dataclass
 class Team:
     id: str = ""
