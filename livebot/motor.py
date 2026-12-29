@@ -58,7 +58,7 @@ class Motor:
         self.db.setze(i, nachricht=m.get("id")); return i
 
     def sende(self, s, t, jetzt, infos=()):
-        if self.pausiert(): return False
+        if self.pausiert() or R.ARTEN[t.art][1] not in N.BEREIT: return False
         i = self.eintragen(N.tipp(s, t, infos), self.karte(s, {"text": t.text, "chance": t.chance}), spiel=s.id, art=t.art, markt=t.markt, linie=t.linie, seite=t.seite, text=N.kurz(t.text),
                            chance=t.chance, quote=t.quote, einsatz=N.einsatz(t), zeit=jetzt, paarung=f"{s.heim.name} – {s.gast.name}", liga=s.liga, stand=s.stand, start=s.start)
         if not i: return False
@@ -187,7 +187,7 @@ class Motor:
     def langzeit(self, jetzt):
         """Mittwochs zwei neue Langzeittipps; einmal täglich prüfen, ob eine Saison zu Ende ist."""
         d = uhr.de(jetzt); woche = "%d-%02d" % d.isocalendar()[:2]
-        if not self.pausiert() and d.weekday() == 2 and 12 <= d.hour < 20 and self.db.merker("lz_woche") != woche and jetzt - self.lz_check > 3600:
+        if not self.pausiert() and "LANGZEIT" in N.BEREIT and d.weekday() == 2 and 12 <= d.hour < 20 and self.db.merker("lz_woche") != woche and jetzt - self.lz_check > 3600:
             self.lz_check = jetzt; wahl = []
             for k in L.LIGEN:
                 try: x = L.rechne(self.w, k, jetzt)
@@ -223,6 +223,7 @@ class Motor:
     # ── Live-Statistik ──────────────────────────────────────────────
     def tafel(self, jetzt):
         """Eine einzige Nachricht im Kanal Trefferquote, die sich nach jedem Tipp und jeder Auswertung erneuert."""
+        if "QUOTE" not in N.BEREIT: return
         embed, daten, stand = statistik.baue(self.db, jetzt)
         if stand == self.tafelstand: return
         try: png = bild.tafel(*daten)
@@ -243,10 +244,12 @@ class Motor:
         return n, min((s.start - jetzt for s in alle.values() if s.phase == "vor" and s.start > jetzt), default=3600)
 
     def laufe(self):
-        print("[Live-Bot] startet, lade Vergangenheit ..."); N.starte()
+        print("[Live-Bot] startet, lade Vergangenheit ...");
+        offen = N.starte(); geprueft = time.time()
         while True:
             pause = TAKT
             try:
+                if not offen and time.time() - geprueft > 280: offen = N.starte(); geprueft = time.time()   # wartet auf Kanal-Freigabe
                 if time.time() - self.w.stand > 86400 or (self.w.stand and uhr.de(time.time()).hour == 6 and time.time() - self.w.stand > 7200): self.w.lade()
                 n, naechstes = self.runde(); self.fehler = 0; self.letzter_lauf = time.time()
                 if not n and naechstes > 70 * 60: pause = 300

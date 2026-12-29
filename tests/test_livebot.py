@@ -29,7 +29,7 @@ assert N.kurz("Über 2,5 Tore") == "über 2.5 Tore" and N.kurz("Heim trifft noch
 post, edit = [], []
 def sende(k, e, b=None): post.append((k, e, b)); return {"id": str(len(post))}
 def aendere(k, i, e, b=None): edit.append((k, i, e, b)); return True
-N.sende, N.aendere = sende, aendere
+N.sende, N.aendere = sende, aendere; N.BEREIT.update(N.KANAL)
 W = wissen.Wissen(); W.erwartung = lambda s, *a: (1.9, 1.6, True); W.erw_ecken_karten = lambda s: (10, 4, False)
 neu = lambda: motor.Motor(speicher.Speicher(":memory:"), W)
 m = neu(); t0 = time.time()

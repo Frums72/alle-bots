@@ -44,6 +44,7 @@ def _paket(embed, bild):
 
 
 def sende(kanal, embed, bild=None):
+    if kanal not in BEREIT: return None
     c, d = _anfrage("POST", f"/channels/{KANAL[kanal]}/messages", _paket(embed, bild), bild)
     return d if 200 <= c < 300 else None
 
@@ -55,21 +56,27 @@ def aendere(kanal, nachricht_id, embed, bild=None):
     return True if 200 <= c < 300 else False if c == 404 else None
 
 
+BEREIT = set()          # Kanäle, in die der Bot schreiben darf
+
+
 def starte():
-    """Prüft die vier Kanäle und holt die Server-Emojis. Schreibt nichts in die Kanäle."""
-    server = None; gut = 0
+    """Prüft die vier Kanäle und holt die Server-Emojis; True, wenn alle Kanäle offen sind. Schreibt nichts hinein."""
+    c, ich = _anfrage("GET", "/users/@me"); c2, server = _anfrage("GET", "/users/@me/guilds")
+    print(f"[Discord] Ich bin {(ich or {}).get('username')} (ID {(ich or {}).get('id')}) auf: " + (", ".join(f"{g['name']} (Admin: {'ja' if int(g.get('permissions', 0)) & 8 else 'nein'})" for g in server) if c2 == 200 and server else "keinem Server"))
+    gid = None; BEREIT.clear()
     for n, i in KANAL.items():
         c, d = _anfrage("GET", f"/channels/{i}")
-        darf = c == 200 and _anfrage("POST", f"/channels/{i}/typing")[0] == 204
-        gut += darf; server = server or (d or {}).get("guild_id")
-        print(f"[Discord] Kanal {n}: " + (f"#{d.get('name')} ✅" if darf else f"❌ Bot sieht den Kanal nicht oder darf dort nicht schreiben (HTTP {c})"))
-    if server:
-        c, d = _anfrage("GET", f"/guilds/{server}/emojis")
+        if c == 200:
+            gid = gid or d.get("guild_id")
+            if _anfrage("POST", f"/channels/{i}/typing")[0] == 204: BEREIT.add(n)
+        print(f"[Discord] Kanal {n}: " + (f"#{d.get('name')} ✅" if n in BEREIT else f"❌ kein Zugriff (HTTP {c})"))
+    if gid:
+        c, d = _anfrage("GET", f"/guilds/{gid}/emojis")
         for e in d if c == 200 and isinstance(d, list) else []:
             n = (e.get("name") or "").lower()
             if n in EMOJI and e.get("available", True) and not EMOJI[n].startswith("<"): EMOJI[n] = f"<{'a' if e.get('animated') else ''}:{e['name']}:{e['id']}>"
         print("[Discord] Emojis: " + ", ".join(f"{k} {'✅' if v.startswith('<') else 'nicht gefunden, nehme ' + v}" for k, v in EMOJI.items()))
-    return gut
+    return len(BEREIT) == len(KANAL)
 
 
 # ── Texte ───────────────────────────────────────────────────────────
