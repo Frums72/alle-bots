@@ -1,5 +1,5 @@
 """Live-Statistik für den Kanal Trefferquote: eine Nachricht, die sich selbst aktualisiert."""
-from . import regeln as R, uhr
+from . import nachricht as N, regeln as R, uhr
 
 
 def einheiten(z):
@@ -19,10 +19,9 @@ def baue(db, jetzt):
     ab = lambda a, b=9e12: [x for x in alle if a <= x["fertig"] < b]
     tab = "\n".join([f"{'':<8}{'✓':>4}{'✗':>4}{'Quote':>6}{'Einh.':>8}", "─" * 30, zeile("Heute", ab(heute)), zeile("Gestern", ab(heute - 86400, heute)),
                      zeile("7 Tage", ab(jetzt - 7 * 86400)), zeile("30 Tage", ab(jetzt - 30 * 86400)), zeile("Gesamt", alle)])
-    letzte = [f"{'✅' if x['status'] == 'gewonnen' else '❌'} {x['text']} · {x['paarung']}" for x in alle[-5:][::-1]]
     g = sum(x["status"] == "gewonnen" for x in alle)
-    text = f"🔴 **BETLAB TREFFERQUOTE – LIVE**\n```\n{tab}\n```" + (("\n**Zuletzt**\n" + "\n".join(letzte)) if letzte else "\nDie ersten Tipps laufen, gleich geht's los.") + f"\n\n⏳ Offen: **{offen}** · Stand <t:{int(jetzt)}:R>"
-    embed = {"description": text[:4000], "color": 0xFFC83C, "footer": {"text": "Alle Tipps werden gezählt, auch die falschen · Einheiten nur bei bekannter Quote · Daten: API-Football, football-data.org · 18+"}}
+    text = f"{N.EMOJI['red']} **TREFFERQUOTE**\n```\n{tab}\n```\n⏳ Offene Tipps: **{offen}** · Stand <t:{int(jetzt)}:R>"
+    embed = N._huelle([text], 0xFFC83C); embed["footer"]["text"] = "BettingLab · Einheiten nur bei Tipps mit Quote · 18+"
     namen = list(dict.fromkeys(v[0] for v in R.ARTEN.values())); arten = []
     for n in namen:
         z = [x for x in alle if R.ARTEN[x["art"]][0] == n]

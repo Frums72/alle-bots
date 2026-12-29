@@ -1,7 +1,7 @@
 """Discord: Nachrichten im BetLab-Stil bauen, senden und später ändern (über den Bot, nicht über Webhooks)."""
 import json, os, re, time
 import requests
-from . import fussball
+from . import bild, fussball
 
 API = "https://discord.com/api/v10"
 KANAL = {"LIVE": os.environ.get("KANAL_LIVE", "1498314843088879736"), "SCHEINE": os.environ.get("KANAL_SCHEINE", "1510922301967958089"),
@@ -11,14 +11,14 @@ EMOJI = {"red": "🔴", "cash": "💰"}          # wird beim Start durch :RED: u
 ENDE = {"gewonnen": "✅✅✅✅", "verloren": "❌❌❌❌", "storno": "↩️ Einsatz zurück"}
 
 
-def _anfrage(art, pfad, daten=None, bild=None):
+def _anfrage(art, pfad, daten=None, png=None):
     """Gibt (Statuscode, Antwort) zurück; wartet bei 'zu viele Anfragen'. Der Bot-Schlüssel wird nie geloggt."""
     t = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
     if not t: return 0, None
     k = {"headers": {"Authorization": f"Bot {t}"}, "timeout": 25}
-    if bild:
-        daten = {**daten, "attachments": [{"id": 0, "filename": "betlab.png"}]}
-        k.update(data={"payload_json": json.dumps(daten)}, files={"files[0]": ("betlab.png", bild, "image/png")})
+    if png:
+        daten = {**daten, "attachments": [{"id": 0, "filename": "bettinglab.png"}]}
+        k.update(data={"payload_json": json.dumps(daten)}, files={"files[0]": ("bettinglab.png", png, "image/png")})
     elif daten is not None: k["json"] = daten
     code = 0
     for _ in range(3):
@@ -39,7 +39,7 @@ def _anfrage(art, pfad, daten=None, bild=None):
 
 
 def _paket(embed, bild):
-    if bild: embed = {**embed, "image": {"url": "attachment://betlab.png"}}
+    if bild: embed = {**embed, "image": {"url": "attachment://bettinglab.png"}}
     return {"embeds": [embed], "allowed_mentions": {"parse": []}}
 
 
@@ -70,6 +70,9 @@ def starte():
             gid = gid or d.get("guild_id")
             if _anfrage("POST", f"/channels/{i}/typing")[0] == 204: BEREIT.add(n)
         print(f"[Discord] Kanal {n}: " + (f"#{d.get('name')} ✅" if n in BEREIT else f"❌ kein Zugriff (HTTP {c})"))
+    g = next((g for g in server or [] if isinstance(g, dict) and g.get("id") == gid), {}) if c2 == 200 else {}
+    if g.get("icon"): bild.LOGO["url"] = f"https://cdn.discordapp.com/icons/{gid}/{g['icon']}.png?size=256"
+    print("[Discord] Server-Logo: " + ("✅" if bild.LOGO["url"] else "keins gefunden"))
     if gid:
         c, d = _anfrage("GET", f"/guilds/{gid}/emojis")
         for e in d if c == 200 and isinstance(d, list) else []:
@@ -95,23 +98,25 @@ def einsatz(t):
     return 1.0 if t.quote and t.quote * t.chance >= 1.03 else 0.5
 
 
-def _fuss(t): return {"text": f"Chance {t.chance * 100:.0f}% · fair ab {t.fair:.2f} · 18+ Setz nur, was du verlieren kannst"}
+def _huelle(zeilen, farbe):
+    e = {"author": {"name": "BettingLab"}, "description": "\n".join(zeilen)[:4000], "color": farbe, "footer": {"text": "BettingLab · 18+"}}
+    if bild.LOGO["url"]: e["author"]["icon_url"] = bild.LOGO["url"]
+    return e
 
 
 def tipp(s, t, infos=()):
-    live = s.phase != "vor"
-    titel = "LIVE FREE BET" if live else "FREE BET DES TAGES" if t.art == "tagestipp" else "FREE BET"
-    z = [f"{EMOJI['red']} **{titel}**", "", f"🎯 **{kurz(t.text)}** {quote(t)}", f"⚽ {s.heim.name} {s.stand if live else '-'} {s.gast.name}" + (f" ({'HZ' if s.phase == 'pause' else str(s.minute) + chr(39)})" if live else ""),
-         f"🏆 {fussball.liga_land(s.kuerzel, s.liga)}"]
+    live = s.phase != "vor"; titel = "LIVE FREE BET" if live else "FREE BET DES TAGES" if t.art == "tagestipp" else "FREE BET"
+    z = [f"{EMOJI['red']} **{titel}**", "", f"🎯 **{kurz(t.text)}** {quote(t)}", f"⚽ {s.heim.name} {s.stand if live else '-'} {s.gast.name}", f"🏆 {fussball.liga_land(s.kuerzel, s.liga)}"]
     if not live: z.append(f"⌚️ <t:{int(s.start)}:t>")
-    z.append(f"{EMOJI['cash']} {einsatz(t):g}/10")
-    if infos: z += [""] + [f"-# {i}" for i in infos]
-    return {"description": "\n".join(z)[:4000], "color": ROT_LIVE if live else GOLD, "footer": _fuss(t)}
+    z.append(f"{EMOJI['cash']} {einsatz(t):g}/10" + (" (Live)" if live else ""))
+    return _huelle(z + [f"-# {i}" for i in list(infos)[:1]], ROT_LIVE if live else GOLD)
 
 
 def langzeit(titel, t, liga, bis):
-    return {"description": "\n".join([f"{EMOJI['red']} **LANGZEIT BET**", "", f"🎯 **{titel}** {quote(t)}", f"🏆 {liga}", f"⌚️ {bis}", f"{EMOJI['cash']} {einsatz(t):g}/10"]), "color": GOLD, "footer": _fuss(t)}
+    return _huelle([f"{EMOJI['red']} **LANGZEIT BET**", "", f"🎯 **{titel}** {quote(t)}", f"🏆 {liga}", f"⌚️ {bis}", f"{EMOJI['cash']} {einsatz(t):g}/10"], GOLD)
 
 
-def fertig(embed, status, ergebnis):
-    return {**embed, "color": {"gewonnen": GRUEN, "verloren": ROT}.get(status, GRAU), "description": f"{embed['description']}\n\n📊 {ergebnis}\n{ENDE[status]}"}
+def fertig(embed, status, paarung=""):
+    """Gleiche Nachricht wie der Tipp, nur mit Endstand und ✅✅✅✅ oder ❌❌❌❌ darunter."""
+    z = [f"⚽ {paarung}" if paarung and x.startswith("⚽ ") else x for x in embed["description"].split("\n") if not x.startswith("-# ")]
+    return {**embed, "color": {"gewonnen": GRUEN, "verloren": ROT}.get(status, GRAU), "description": "\n".join(z) + f"\n\n{ENDE[status]}"}

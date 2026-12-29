@@ -211,9 +211,9 @@ class Motor:
                 gesendet.add(s.id); stunde += 1; tipps.append({"spiel": s.id, "art": t.art, "zeit": jetzt})
 
     def hintergrund(self, s, jetzt):
-        """Bis zu 4 kurze Zusatzzeilen vor dem Spiel - nur echte Daten, nichts Erfundenes."""
+        """Zusatzzeilen vor dem Spiel, wichtigste zuerst (die Nachricht zeigt nur die erste)."""
         weg = self.ausfaelle(jetzt).get(s.id, {})
-        aus = [f"🏁 {x}" for x in self.w.bedeutung(s)[:2]] + [f"⚠️ {x}" for x in self.w.torjaeger_fehlt(s, weg)]
+        aus = [f"⚠️ {x}" for x in self.w.torjaeger_fehlt(s, weg)] + [f"🏁 {x}" for x in self.w.bedeutung(s)[:2]]
         n = [f"{t.name} {len(weg[t.id])}" for t in (s.heim, s.gast) if weg.get(t.id)]
         if n: aus.append("🏥 Ausfälle: " + ", ".join(n))
         return aus[:4]
@@ -275,7 +275,7 @@ class Motor:
             else: erg = "kein Ergebnis verfügbar"
             self.db.setze(t["id"], status=status, fertig=jetzt, ergebnis=erg); self.gewonnen_seit.pop(t["id"], None)
             self.bildstand.pop(t["id"], None)
-            N.aendere(t["kanal"], t["nachricht"], N.fertig(json.loads(t["embed"]), status, erg), self.karte(s, t, status) if s else None)
+            N.aendere(t["kanal"], t["nachricht"], N.fertig(json.loads(t["embed"]), status, f"{s.heim.name} {h}:{a} {s.gast.name}" if s and s.phase != "abgesagt" else ""), self.karte(s, t, status) if s else None)
             print(f"[Auswertung] {status}: {t['paarung']} | {t['text']} | {erg}")
 
     def frisch(self, s, t):
@@ -318,7 +318,7 @@ class Motor:
             for _, k, x, (art, wer, text, p, l, h) in sorted(wahl, key=lambda w: -w[0]):
                 if n >= 2 or art in arten or k in ligen: continue
                 t = R.Tipp(art, art, 0, wer, text, p); titel = {"lz_meister": "Wer wird Meister?", "lz_top": f"Top {x['oben']}", "lz_abstieg": "Direkter Abstieg", "lz_torjaeger": "Torschützenkönig"}[art]
-                try: png = bild.rangliste(f"{fussball.LIGEN[k][0]}: {titel}", f"{L.LAEUFE:,} Mal durchgespielt · {x['anteil']:.0%} der Saison gespielt".replace(",", "."), l, h)
+                try: png = bild.rangliste(f"{fussball.LIGEN[k][0]}: {titel}", f"{fussball.liga_land(k).split('/')[-1]} · {x['anteil']:.0%} der Saison gespielt", l, h)
                 except Exception: traceback.print_exc(); png = None
                 if self.eintragen(N.langzeit(text, t, fussball.liga_land(k), "bis Saisonende"), png, spiel=f"lz:{k}:{x['saison']}", art=art, markt=art, linie=0, seite=wer, text=text, chance=p, quote=None, einsatz=N.einsatz(t),
                                   zeit=jetzt, paarung=fussball.LIGEN[k][0], liga=fussball.LIGEN[k][0], stand="", start=jetzt, daten=json.dumps({"titel": titel})):
@@ -336,7 +336,7 @@ class Motor:
                     elif not x["fertig"]: continue
                     else: status = "gewonnen" if x[{"lz_meister": "meister", "lz_top": "top", "lz_abstieg": "abstieg", "lz_torjaeger": "torjaeger"}[t["art"]]].get(t["seite"], 0) > 0 else "verloren"
                     self.db.setze(t["id"], status=status, fertig=jetzt, ergebnis="Saison beendet")
-                    N.aendere(t["kanal"], t["nachricht"], N.fertig(json.loads(t["embed"]), status, "Saison beendet"))
+                    N.aendere(t["kanal"], t["nachricht"], N.fertig(json.loads(t["embed"]), status))
             self.db.merke("lz_tag", d.strftime("%Y-%m-%d"))
 
     # ── Live-Statistik ──────────────────────────────────────────────
