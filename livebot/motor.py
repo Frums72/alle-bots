@@ -381,6 +381,10 @@ class Motor:
         return n
 
     def laufe(self):
+        try:      # öffentliche Adresse ohne Schlüssel: kommt dieser Server bei der neuen Quelle durch?
+            import requests
+            r = requests.get("https://sports.bzzoiro.com/api/v2/coverage/", timeout=15); print(f"[BSD] Testabruf: HTTP {r.status_code}, {len(r.content)} Bytes, JSON: {'ja' if r.text[:1] == '{' else 'nein'}")
+        except Exception as e: print(f"[BSD] Testabruf: {type(e).__name__}")
         print("[Live-Bot] startet"); offen = N.starte(); geprueft = time.time()
         while True:
             try:
