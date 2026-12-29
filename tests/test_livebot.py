@@ -108,6 +108,28 @@ with contextlib.redirect_stdout(io.StringIO()):
 alle = t.db.frage("SELECT * FROM tipps"); offen = [x for x in alle if x["status"] == "offen"]
 print(f"Samstag im Test: {sim.n} Abfragen {sim.art}, {len(alle)} Tipps ({sum(x['kanal'] == 'LIVE' for x in alle)} live), {len(offen)} offen")
 assert sim.n <= 5000 and not offen and sum(x["kanal"] == "LIVE" for x in alle) >= 5 and any(x["art"] == "tagestipp" for x in alle)
+zl = sorted(x["zeit"] for x in alle if x["kanal"] == "LIVE")                                  # Takt und Tempo der Auswertung
+assert all(b - a >= 300 for a, b in zip(zl, zl[1:])) and all(sum(0 <= b - a < 3600 for b in zl) <= 3 for a in zl) and all(x["chance"] >= .7 for x in alle if x["kanal"] == "LIVE")
+warte = max(x["fertig"] - (x["start"] + 108 * 60) for x in alle); assert warte <= 300, warte
+print(f"Auswertung spätestens {warte / 60:.0f} Min nach Abpfiff")
+# Karten-Tipp: schon im Spiel entschieden -> nicht bis Abpfiff warten; Endstand-Liste ohne Statistik stört nicht
+UHR[0] = morgens + 6 * 3600; SPIELE = {"k": (UHR[0], "ger.1")}; TORE = {"k": []}; k = motor.Motor(speicher.Speicher(":memory:"), W, api=Sim()); st = UHR[0]
+with contextlib.redirect_stdout(io.StringIO()):
+    k.tagesplan(st)
+    for sp_, li in (("karten_ueber", 1.5), ("ecken_ueber", 50.5)): k.db.neu(spiel="k", art=sp_[:6].strip("_"), markt=sp_, linie=li, seite="", text="x", chance=.7, zeit=st, start=st, status="offen", embed='{"description":""}', kanal="LIVE", nachricht="1", paarung="A – B", einsatz=.5)
+    for i in range(125): UHR[0] = st + i * 60; k.beobachte(UHR[0]); k.werte_aus(k.plan, UHR[0])
+e = {x["markt"]: x for x in k.db.frage("SELECT * FROM tipps")}
+assert e["karten_ueber"]["status"] == "gewonnen" and e["karten_ueber"]["fertig"] - st < 80 * 60 and e["ecken_ueber"]["status"] == "verloren" and e["ecken_ueber"]["fertig"] - st <= 113 * 60, e
+# Tafel: Zeiträume, Serie, offene und letzte Spiele
+from livebot import statistik
+assert statistik.serie([True, True, True, False, True]) == (1, 3) and statistik.serie([]) == (0, 0) and statistik.serie([False]) == (0, 0)
+zr = {n: (a, b) for n, a, b in statistik.zeitraeume(datetime.datetime(2026, 12, 30, 22, 30, tzinfo=datetime.timezone.utc).timestamp())}; iso_ = lambda x: datetime.datetime.fromtimestamp(x, datetime.timezone.utc).isoformat()[:16]
+assert iso_(zr["Heute"][0]) == "2026-12-29T23:00" and iso_(zr["Diese Woche"][0]) == "2026-12-27T23:00" and iso_(zr["Dieser Monat"][0]) == "2026-11-30T23:00" and zr["Letzter Monat"][1] == zr["Dieser Monat"][0]
+assert iso_(statistik.zeitraeume(datetime.datetime(2026, 7, 5, 12, tzinfo=datetime.timezone.utc).timestamp())[0][1]) == "2026-07-04T22:00"
+td = speicher.Speicher(":memory:")
+for i, st_ in enumerate(["gewonnen", "verloren", "gewonnen", "gewonnen", "offen", "offen", "offen", "offen"]): td.neu(spiel=str(i), art="tore", text="über 2.5 Tore", paarung=f"Heim {i} – Gast {i}", status=st_, fertig=t0 + i, start=t0 + (i - 5) * 600, zeit=t0, einsatz=.5, embed="{}")
+e_, dd, _ = statistik.baue(td, t0 + 60); assert len(dd[0]["aktuell"]) == 3 and [x[2] for x in dd[0]["vorbei"]] == [True, True, False] and (dd[0]["serie"], dd[0]["rekord"]) == (2, 2) and "Siegesserie: **2**" in e_["description"]
+assert dd[0]["aktuell"][0][2] == "LÄUFT" and bild.tafel(*dd)[:4] == b"\x89PNG"
 # Zuordnung der Teamnamen zwischen beiden Anbietern
 w5 = wissen.Wissen(); P = lambda i, h, a: fussball.Spiel(i, "ger.1", "", t0, "vor", 0, fussball.Team("1" + i, h), fussball.Team("2" + i, a), kuerzel="ger.1")
 w5.plan = {"ger.1": [P("1", "M'gladbach", "Bayern"), P("2", "Dortmund", "Leipzig"), P("3", "Mainz", "Köln")]}

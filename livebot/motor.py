@@ -10,11 +10,12 @@ from .speicher import Speicher
 from .wissen import Wissen
 
 TAKT = 60
-MAX_STUNDE = int(os.environ.get("LIVE_MAX_PRO_STUNDE", 6))
+MAX_STUNDE = int(os.environ.get("LIVE_MAX_PRO_STUNDE", 3))
 MAX_ART_TAG = int(os.environ.get("LIVE_MAX_PRO_ART", 5))
-MAX_SPIEL = 2
+MAX_SPIEL = 1                       # ein Live-Tipp pro Spiel
+ABSTAND = 5 * 60                    # so lange Pause zwischen zwei Live-Tipps
+MIN_LIVE = .70                      # nur Live-Tipps ab dieser Chance
 VORHER_TAG = int(os.environ.get("VORHER_MAX_PRO_TAG", 4))
-SPERRE_NACH_TIPP = 8 * 60          # so lange kein zweiter Tipp zum selben Spiel
 TOP = {"ger.1", "eng.1", "esp.1", "ita.1", "fra.1", "uefa.champions", "ger.dfb_pokal"}
 GUT = {"uefa.europa", "uefa.europa.conf", "ger.2", "ned.1", "por.1", "tur.1", "eng.2"}
 RANG = lambda k: 1.0 if k in TOP else .5 if k in GUT else .2
@@ -27,7 +28,7 @@ class Motor:
         self.pausiert = pausiert
         self.db = speicher or Speicher(); self.w = wissen or Wissen(); self.api = api or Bsd()
         self.plan = {}; self.plan_zeit = 0; self.plan_tag = None; self.ersatz = False      # Spiele von heute; ersatz: nur football-data.org
-        self.voll = {}; self.live_zeit = 0; self.geprueft = {}; self.nachschau = {}
+        self.voll = {}; self.live_zeit = 0; self.geprueft = {}; self.nachschau = {}; self.gezaehlt = {}
         self.gewonnen_seit = {}; self.letzter_lauf = 0; self.status = "startet"; self.vorher_geprueft = {}; self.bildstand = {}; self.tafelstand = None; self.lz_check = 0
 
     # ── Daten ───────────────────────────────────────────────────────
@@ -89,10 +90,13 @@ class Motor:
         spar = self.api.rest < SPAR
         if jetzt - self.live_zeit < (240 if spar else 50): return
         self.live_zeit = jetzt; da = {s.id: s for s in self.api.live() if s.id in self.plan}
-        self.plan.update(da)
+        for i, s in da.items():      # fertige Spiele mit Statistik nicht durch die knappe Liste ersetzen
+            alt = self.plan[i]
+            if not (s.phase == alt.phase == "ende" and alt.voll and s.stand == alt.stand): self.plan[i] = s
+        self.nachzaehlen(jetzt)
         if self.pausiert() or "LIVE" not in N.BEREIT: return
         tipps = self.db.frage("SELECT spiel, zeit FROM tipps WHERE zeit>? AND art NOT IN ('vztore','tagestipp') AND art NOT LIKE 'lz_%'", jetzt - 6 * 3600)
-        if sum(jetzt - x["zeit"] < 3600 for x in tipps) >= MAX_STUNDE: return
+        if sum(jetzt - x["zeit"] < 3600 for x in tipps) >= MAX_STUNDE or any(jetzt - x["zeit"] < ABSTAND for x in tipps): return
         def wert(s): return RANG(s.kuerzel) + min(1, (jetzt - self.geprueft.get(s.id, 0)) / 900) + (.3 if s.summe == 0 and s.minute >= 25 or s.summe >= 3 else 0) + (.2 if abs(s.heim.tore - s.gast.tore) == 1 else 0)
         kand = [s for s in da.values() if s.laeuft and 10 <= s.minute <= 78 and not self.haengt(s, jetzt) and jetzt - self.geprueft.get(s.id, 0) > 170 and sum(x["spiel"] == s.id for x in tipps) < MAX_SPIEL]
         self.voll = {}
@@ -100,6 +104,15 @@ class Motor:
             self.geprueft[s.id] = jetzt; self.api.statistik(s)
             if s.hat_stats: self.quoten(s, jetzt, 0); self.voll[s.id] = s
         self.live(self.voll, jetzt)
+
+    def nachzaehlen(self, jetzt):
+        """Spiele mit offenen Ecken- oder Karten-Tipps: Statistik alle zwei Minuten und direkt nach Abpfiff holen."""
+        for i in {t["spiel"] for t in self.db.frage("SELECT spiel FROM tipps WHERE status='offen' AND (markt LIKE 'ecken%' OR markt LIKE 'karten%')")}:
+            s = self.plan.get(i)
+            if not s or s.voll or s.phase in ("vor", "abgesagt") or (s.phase != "ende" and jetzt - self.gezaehlt.get(i, 0) < 110): continue
+            self.gezaehlt[i] = jetzt
+            try: self.api.statistik(s)
+            except fussball.DatenFehler as e: print(f"[Auswertung] {e}")
 
     def ergebnisse(self, jetzt):
         """Endstände für offene Tipps holen, die nicht schon über die Live-Liste kamen (Ecken und Karten immer einzeln)."""
@@ -142,24 +155,21 @@ class Motor:
     def live(self, alle, jetzt):
         heute = self.tagesanfang(jetzt)
         tipps = self.db.frage("SELECT spiel, art, zeit FROM tipps WHERE zeit>? AND art NOT IN ('vztore','tagestipp') AND art NOT LIKE 'lz_%'", min(heute, jetzt - 6 * 3600))
-        stunde = sum(jetzt - t["zeit"] < 3600 for t in tipps); wahl = []
+        if sum(jetzt - t["zeit"] < 3600 for t in tipps) >= MAX_STUNDE or any(jetzt - t["zeit"] < ABSTAND for t in tipps): return
+        wahl = []
         for s in alle.values():
             if not s.laeuft or any(a in (s.liga + " " + s.runde).lower() for a in AUSSCHLUSS) or self.haengt(s, jetzt): continue
             meine = [t for t in tipps if t["spiel"] == s.id]
-            if len(meine) >= MAX_SPIEL or any(jetzt - t["zeit"] < SPERRE_NACH_TIPP for t in meine): continue
+            if len(meine) >= MAX_SPIEL: continue
             for t in R.live(s, self.w.erwartung(s), self.w.erw_ecken_karten(s)):
-                if not R.preis_ok(t) or any(x["art"] == t.art for x in meine): continue
+                if t.chance < MIN_LIVE or not R.preis_ok(t) or any(x["art"] == t.art for x in meine): continue
                 if sum(x["art"] == t.art and x["zeit"] >= heute for x in tipps) >= MAX_ART_TAG: continue
                 # selten + bekannte Liga + gute Quote zuerst
                 wert = t.chance + (.15 if s.kuerzel in TOP else 0) \
                     + (.15 if t.art in ("rotkarte", "comeback", "druck", "torflut", "torwart") else 0) + (.1 if t.quote and t.quote * t.chance > 1 else 0)
                 wahl.append((wert, s, t))
-        gesendet = set()
-        for _, s, t in sorted(wahl, key=lambda x: -x[0]):
-            if stunde >= MAX_STUNDE or len(gesendet) >= 2: break
-            if s.id in gesendet or sum(x["art"] == t.art and x["zeit"] >= heute for x in tipps) >= MAX_ART_TAG: continue
-            if self.sende(s, t, jetzt):
-                gesendet.add(s.id); stunde += 1; tipps.append({"spiel": s.id, "art": t.art, "zeit": jetzt})
+        for _, s, t in sorted(wahl, key=lambda x: -x[0]):      # nur der beste Tipp der Runde
+            if self.sende(s, t, jetzt): return
 
     def hintergrund(self, s, jetzt):
         """Zusatzzeilen vor dem Spiel, wichtigste zuerst (die Nachricht zeigt nur die erste)."""
@@ -205,7 +215,9 @@ class Motor:
         for t in self.db.frage("SELECT * FROM tipps WHERE status='offen' AND art NOT LIKE 'lz_%'"):
             s = alle.get(t["spiel"])
             # Ecken und Karten nur mit vollständigen Daten abrechnen
-            if s and s.phase == "ende" and not s.voll and t["markt"].startswith(("ecken", "karten")): s = None
+            if s and s.phase != "abgesagt" and not s.voll and t["markt"].startswith(("ecken", "karten")):
+                if s.phase != "ende": self.frisch(s, t); continue      # nächste Statistik abwarten, Zwischenstand behalten
+                s = None
             r = R.auswerten(t["markt"], t["linie"], t["seite"], s) if s else None
             if s is None or r is None:
                 self.gewonnen_seit.pop(t["id"], None)

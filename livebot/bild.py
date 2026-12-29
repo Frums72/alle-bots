@@ -151,12 +151,24 @@ def tafel(k, zeiten, arten, verlauf, letzte):
     verlauf: Einheiten-Summe je Tipp; letzte: Liste True/False (neuester zuletzt)."""
     vz = lambda x: "–" if x is None else f"{x:+.2f}".replace("-", "−"); farbe = lambda u: GRAU if u is None or abs(u) < .005 else GRUEN if u > 0 else ROT
     gruppen = [(t, z) for t, z in (("ZEITRAUM", zeiten), ("TIPP-ART", arten)) if z]; linie = len(verlauf) > 1
-    h = 275 + sum(74 + 62 * len(z) for _, z in gruppen) + (235 if linie else 0) + (100 if letzte else 0); b = _grund((20, 70, 120), (100, 70, 10), h); d = ImageDraw.Draw(b)
+    spiele = [(t, z) for t, z in (("OFFENE SPIELE", k.get("aktuell")), ("LETZTE ERGEBNISSE", k.get("vorbei"))) if z]; hat_serie = bool(k.get("rekord"))
+    h = 275 + sum(74 + 92 * len(z) for _, z in spiele) + (125 if hat_serie else 0) + sum(74 + 62 * len(z) for _, z in gruppen) + (235 if linie else 0) + (100 if letzte else 0); b = _grund((20, 70, 120), (100, 70, 10), h); d = ImageDraw.Draw(b)
     d.text((44, 58), "TREFFERQUOTE", font=schrift(62), fill=WEISS, anchor="lm"); marke(b, W - 165, 58, 44)
     e = k["einheiten"]; n = k["richtig"] + k["falsch"]
     for i, (t, w, c) in enumerate([("QUOTE", f"{k['quote'] * 100:.0f}%" if n else "–", GOLD), ("RICHTIG", str(k["richtig"]), GRUEN), ("FALSCH", str(k["falsch"]), ROT), ("EINHEITEN", vz(e), farbe(e)), ("OFFEN", str(k["offen"]), WEISS)]):
         x = 40 + i * 226.5; d.rounded_rectangle((x, 110, x + 214, 250), 20, fill=KARTE); d.text((x + 107, 164), w, font=_passend(d, w, 190, 76)[1], fill=c, anchor="mm"); d.text((x + 107, 222), t, font=schrift(30), fill=GRAU, anchor="mm")
     y = 275
+    if hat_serie:
+        a = k["serie"]; d.rounded_rectangle((40, y, W - 40, y + 100), 20, fill=KARTE); d.text((64, y + 50), "SIEGESSERIE", font=schrift(44), fill=WEISS, anchor="lm")
+        for i in range(10): x = 330 + i * 46; d.rounded_rectangle((x, y + 32, x + 36, y + 68), 10, fill=GOLD if i < a else (50, 58, 76))
+        d.text((850, y + 50), str(a), font=schrift(72), fill=GOLD if a else GRAU, anchor="mm"); d.text((W - 64, y + 50), f"REKORD {k['rekord']}", font=schrift(40), fill=GRAU, anchor="rm"); y += 125
+    for titel, z in spiele:
+        d.text((64, y + 24), titel, font=schrift(30), fill=GRAU, anchor="lm"); y += 48
+        for paar, tipp, st in z:
+            d.rounded_rectangle((40, y, W - 40, y + 84), 14, fill=KARTE); d.rounded_rectangle((40, y, 50, y + 84), 5, fill=GOLD if isinstance(st, str) else GRUEN if st else ROT)
+            t, f = _passend(d, paar, 840, 38); d.text((72, y + 28), t, font=f, fill=WEISS, anchor="lm"); t, f = _passend(d, tipp, 840, 32); d.text((72, y + 62), t, font=f, fill=GOLD, anchor="lm")
+            w, c = (st, ROT if st == "LÄUFT" else (50, 58, 76)) if isinstance(st, str) else ("GEWONNEN", GRUEN) if st else ("VERLOREN", ROT); _pille(d, W - 150, y + 42, w, c, schrift(34)); y += 92
+        y += 26
     if linie:
         d.rounded_rectangle((40, y, W - 40, y + 210), 20, fill=KARTE); d.text((64, y + 32), "VERLAUF", font=schrift(30), fill=GRAU, anchor="lm")
         v = [0] + list(verlauf); lo, hi = min(v), max(v); sp = (hi - lo) or 1; X = lambda i: 70 + i * (W - 150) / (len(v) - 1); Y = lambda q: y + 185 - (q - lo) / sp * 115
