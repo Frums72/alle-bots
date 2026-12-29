@@ -139,6 +139,13 @@ def vorher(s, erw):
     return sorted((_quote(s, t) for t in aus if .58 <= t.chance <= .75), key=lambda t: -t.chance)
 
 
+def ohne_quote(tipps):
+    """Scheine nur aus Ergebnissen, ohne Quote. Im Test über 4.000 Spiele: ab 64 % brauchbar, 3 Punkte zu optimistisch, 'Unter' schlecht."""
+    aus = [t for t in tipps if t.markt != "unter" and t.chance >= .64]
+    for t in aus: t.chance -= .03
+    return aus
+
+
 def mit_live_quote(t, q):
     """Setzt die echte Live-Quote. Ecken/Karten: nimmt die Linie, die der Anbieter wirklich hat. None = nicht wettbar oder zu niedrig."""
     if t.p_fuer:

@@ -114,4 +114,19 @@ for h, a, soll in (("Borussia Dortmund", "RB Leipzig", "2"), ("FSV Mainz 05", "1
 # Verlängerung, unterbrochen
 s = S(3, 2, "ende", 120); s.nach90 = (2, 2); assert A("ueber", 4.5, "", s) is False and A("sieg", 0, "h", s) is False
 assert A("hz1", .5, "", S(0, 0, "unterbrochen", 20)) is None
+# Ersatzbetrieb: API-Football gesperrt -> Scheine und Auswertung laufen über football-data.org
+from livebot import fdorg
+class Zu(A2):
+    def nein(self, *a): raise fussball.DatenFehler("gesperrt")
+    tag = live = einzel = quoten = verletzte = live_quoten = nein
+def saison(k): return "2026", [S(3 * f, 1 * f, "ende" if f else "vor", 0, id=str(i), start=morgens + 4 * 3600 + i * 3600) for i in range(4)]
+f = 0; W6 = wissen.Wissen(); W6.plan = {"ger.1": saison("ger.1")[1]}; W6.stand = time.time(); W6.erwartung = lambda s, *a: (2.0, 1.5, True); W6.bedeutung = lambda s: []; fdorg.saison = saison; post.clear(); edit.clear()
+g = motor.Motor(speicher.Speicher(":memory:"), W6, api=Zu())
+with contextlib.redirect_stdout(io.StringIO()):
+    for m_ in range(0, 14 * 60, 1):
+        if m_ == 9 * 60: f = 1
+        g.runde(morgens + m_ * 60)
+r = g.db.frage("SELECT * FROM tipps"); print("Ersatzbetrieb:", [(x["art"], x["text"], x["status"]) for x in r])
+assert g.ersatz and any(x["art"] == "tagestipp" for x in r) and any(x["art"] == "vztore" for x in r) and all(x["status"] == "gewonnen" and x["quote"] is None for x in r) and len({x["spiel"] for x in r}) == len(r)
+assert not any(p[0] == "LIVE" for p in post)
 print("Alle Prüfungen bestanden")

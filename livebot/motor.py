@@ -3,8 +3,8 @@
 Der kostenlose Tarif erlaubt 100 Abfragen am Tag. Deshalb: Tagesplan einmal holen, Live-Stände
 so oft wie das Budget es erlaubt (dichter, wenn viele wichtige Spiele laufen), und nur bei den
 interessantesten Spielen Statistik und Live-Quote dazuholen."""
-import json, os, threading, time, traceback
-from . import bild, fussball, langzeit as L, nachricht as N, regeln as R, statistik, uhr
+import copy, json, os, threading, time, traceback
+from . import bild, fdorg, fussball, langzeit as L, nachricht as N, regeln as R, statistik, uhr
 from .api import Api
 from .speicher import Speicher
 from .wissen import Wissen
@@ -26,7 +26,7 @@ class Motor:
     def __init__(self, speicher=None, wissen=None, pausiert=lambda: False, api=None):
         self.pausiert = pausiert
         self.db = speicher or Speicher(); self.w = wissen or Wissen(); self.api = api or Api(self.db)
-        self.plan = {}; self.plan_zeit = 0; self.plan_tag = None      # Spiele von heute
+        self.plan = {}; self.plan_zeit = 0; self.plan_tag = None; self.ersatz = False      # Spiele von heute; ersatz: nur football-data.org
         self.voll = {}; self.live_zeit = 0; self.geprueft = {}; self.nachschau = {}; self.verletzt = {}
         self.gewonnen_seit = {}; self.letzter_lauf = 0; self.status = "startet"; self.vorher_geprueft = {}; self.bildstand = {}; self.tafelstand = None; self.lz_check = 0
 
@@ -34,17 +34,36 @@ class Motor:
     def tagesplan(self, jetzt):
         """Alle Spiele von heute in bekannten Ligen; morgens und dann alle 6 Stunden frisch."""
         d = uhr.de(jetzt); tag = d.strftime("%Y-%m-%d")
-        if self.plan_tag == tag and jetzt - self.plan_zeit < 6 * 3600: return
+        if self.plan_tag == tag and jetzt - self.plan_zeit < (1800 if self.ersatz else 6 * 3600): return
         if d.hour < 9 or jetzt - self.nachschau.get("plan", 0) < 900: return
         self.nachschau["plan"] = jetzt
-        neu = {s.id: s for s in self.api.tag(tag) if not any(a in (s.liga + " " + s.runde).lower() for a in AUSSCHLUSS)}
+        try: neu = {s.id: s for s in self.api.tag(tag) if not any(a in (s.liga + " " + s.runde).lower() for a in AUSSCHLUSS)}; ersatz = False
+        except fussball.DatenFehler as e: print(f"[Plan] {e} -> nur Scheine über football-data.org"); neu = self.ersatzplan(tag); ersatz = True
+        if ersatz != self.ersatz: self.ersatz = ersatz; self.vorher_geprueft = {}
         if self.plan_tag != tag: self.voll = {}; self.geprueft = {}; self.vorher_geprueft = {}
         self.plan, self.plan_tag, self.plan_zeit = neu, tag, jetzt
         print(f"[Plan] {len(neu)} Spiele heute, noch {self.api.rest} Abfragen frei")
 
+    def ersatzplan(self, tag):
+        """Spiele von heute aus dem Saisonplan der großen Ligen; eigene Nummern mit 'fd:' davor."""
+        aus = {}
+        for k, l in list(self.w.plan.items()):
+            for s in l:
+                if uhr.de(s.start).strftime("%Y-%m-%d") == tag: c = copy.deepcopy(s); c.id = "fd:" + s.id; c.liga = fussball.LIGEN[k][0]; aus[c.id] = c
+        return aus
+
+    def ergebnisse_fd(self, jetzt):
+        """Endstände für Tipps aus dem Ersatzbetrieb."""
+        offen = [t for t in self.db.frage("SELECT spiel, start FROM tipps WHERE status='offen' AND spiel LIKE 'fd:%'") if jetzt - t["start"] > 112 * 60]
+        if not offen or jetzt - self.nachschau.get("fd", 0) < 1200: return
+        self.nachschau["fd"] = jetzt; ids = {t["spiel"] for t in offen}
+        for k in {k for k, l in self.w.plan.items() if any("fd:" + s.id in ids for s in l)}:
+            for s in fdorg.saison(k)[1]:
+                if "fd:" + s.id in ids: s.id = "fd:" + s.id; s.liga = fussball.LIGEN[k][0]; self.plan[s.id] = s
+
     def frei(self):
         """Abfragen, die noch für neue Tipps da sind; für die Auswertung offener Tipps bleibt immer etwas übrig."""
-        offen = self.db.frage("SELECT COUNT(DISTINCT spiel) n FROM tipps WHERE status='offen' AND art NOT LIKE 'lz_%'")[0]["n"]
+        offen = self.db.frage("SELECT COUNT(DISTINCT spiel) n FROM tipps WHERE status='offen' AND art NOT LIKE 'lz_%' AND spiel NOT LIKE 'fd:%'")[0]["n"]
         return self.api.rest - offen - 3
 
     def takt(self, jetzt):
@@ -65,6 +84,7 @@ class Motor:
 
     def quoten(self, s, jetzt, alter, zaehlt=True):
         """Quoten vor Anpfiff an das Spiel hängen; gemerkt, damit jede Abfrage nur einmal zählt."""
+        if s.id.startswith("fd:"): s.quoten = {}; return True
         m = self.db.merker("quoten") or {}; x = m.get(s.id)
         if not x or jetzt - x[0] > alter:
             if zaehlt:
@@ -77,6 +97,7 @@ class Motor:
 
     def ausfaelle(self, jetzt):
         """Verletzte und Gesperrte des Tages (eine Abfrage am Tag)."""
+        if self.ersatz: return {}
         tag = uhr.de(jetzt).strftime("%Y-%m-%d")
         if tag not in self.verletzt:
             self.verletzt = {tag: {}}
@@ -91,6 +112,7 @@ class Motor:
 
     def beobachte(self, jetzt):
         """Live-Liste holen und die ein bis zwei interessantesten Spiele genau ansehen."""
+        if self.ersatz: return
         t = self.takt(jetzt)
         if t is None or jetzt - self.live_zeit < t or self.frei() < 1: return
         self.live_zeit = jetzt; da = {s.id: s for s in self.api.live()}
@@ -117,7 +139,7 @@ class Motor:
 
     def ergebnisse(self, jetzt):
         """Endstände für offene Tipps holen: mehrere Tortipps mit einer Abfrage, Ecken/Karten/Halbzeit einzeln."""
-        offen = [t for t in self.db.frage("SELECT * FROM tipps WHERE status='offen' AND art NOT LIKE 'lz_%'") if jetzt - t["start"] > 112 * 60]
+        offen = [t for t in self.db.frage("SELECT * FROM tipps WHERE status='offen' AND art NOT LIKE 'lz_%' AND spiel NOT LIKE 'fd:%'") if jetzt - t["start"] > 112 * 60]
         offen = [t for t in offen if jetzt - self.nachschau.get(t["spiel"], 0) > (600 if jetzt - t["start"] < 4 * 3600 else 3 * 3600)]
         if not offen or self.api.rest < 1: return
         einfach = {}
@@ -204,10 +226,12 @@ class Motor:
         for s in sorted(alle.values(), key=lambda s: -RANG(s.kuerzel)):
             if s.phase != "vor" or not 5 * 60 < s.start - jetzt < 65 * 60 or s.id in self.vorher_geprueft: continue
             if sum(abs(t["start"] - s.start) < 1800 for t in heute) >= 2: continue      # höchstens 2 zur selben Anstoßzeit
-            if self.db.frage("SELECT id FROM tipps WHERE spiel=? AND art IN ('vztore','tagestipp')", s.id): continue
+            z = self.w.zuordnen(s)      # dasselbe Spiel kann unter zwei Nummern laufen
+            if self.db.frage("SELECT id FROM tipps WHERE spiel IN (?,?) AND art IN ('vztore','tagestipp')", s.id, "fd:" + z.id if z else s.id): continue
             if not self.quoten(s, jetzt, 3 * 3600): return
             self.vorher_geprueft[s.id] = jetzt
             w = [t for t in R.vorher(s, self.w.erwartung(s)) if t.chance >= .61 and R.preis_ok(t)]
+            if not s.quoten: w = R.ohne_quote(w)
             if w and self.sende(s, w[0], jetzt, self.hintergrund(s, jetzt)): return
 
     def tagestipp(self, alle, jetzt):
@@ -215,6 +239,7 @@ class Motor:
         if not 10 <= d.hour < 13 or self.db.merker("tagestipp") == tag or self.pausiert() or "SCHEINE" not in N.BEREIT or self.plan_tag != tag: return
         wahl = []; kand = [s for s in alle.values() if s.phase == "vor" and s.start - jetzt > 3600]
         for s in sorted(kand, key=lambda s: (-RANG(s.kuerzel), s.start))[:6]:
+            if self.ersatz: wahl += [(t.chance, s, t) for t in R.ohne_quote(R.vorher(s, self.w.erwartung(s)))]; continue
             if not self.quoten(s, jetzt, 3 * 3600) or not self.w.markt(s): continue
             for t in R.vorher(s, self.w.erwartung(s)):
                 if t.quote and t.quote >= 1.40 and R.preis_ok(t): wahl.append((t.chance * t.quote + .3 * t.chance, s, t))
@@ -331,12 +356,12 @@ class Motor:
     # ── Schleife ────────────────────────────────────────────────────
     def runde(self, jetzt=None):
         jetzt = jetzt or time.time(); self.status = ""
-        for f in (self.tagesplan, self.ergebnisse, self.beobachte, lambda j: self.werte_aus(self.plan, j), lambda j: self.vorher(self.plan, j), lambda j: self.tagestipp(self.plan, j), self.langzeit, self.tafel):
+        for f in (self.tagesplan, self.ergebnisse, self.ergebnisse_fd, self.beobachte, lambda j: self.werte_aus(self.plan, j), lambda j: self.vorher(self.plan, j), lambda j: self.tagestipp(self.plan, j), self.langzeit, self.tafel):
             try: f(jetzt)
             except fussball.DatenFehler as e: self.status = f"Fehler: {e}"; print(f"[Live-Bot] {e}")
             except Exception: traceback.print_exc()      # ein Fehler in einem Teil stoppt die anderen nicht
         n = sum(12 * 60 < jetzt - s.start < 110 * 60 and s.phase not in ("ende", "abgesagt") for s in self.plan.values())
-        self.status = self.status or f"{len(self.plan)} Spiele heute, {n} laufen, {self.api.rest} Abfragen frei"
+        self.status = self.status or f"{len(self.plan)} Spiele heute, {n} laufen, " + ("Ersatzbetrieb ohne Live" if self.ersatz else f"{self.api.rest} Abfragen frei")
         return n
 
     def laufe(self):
