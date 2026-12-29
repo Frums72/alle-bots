@@ -2652,6 +2652,11 @@ def auswertung_hz2tore(spiel,ft_result=None):
 #  AUSWERTUNGS-THREAD
 # ============================================================
 
+def vip_werbung_faellig(db, heute):
+    """Höchstens einmal am Tag. Der Merker liegt auf dem Volume und übersteht Neustarts und Updates."""
+    if (db.merker("vip_werbung") or "2026-12-29") >= heute: return False      # ohne Merker: 29.12.2026 ging schon raus
+    db.merke("vip_werbung", heute); return True      # vor dem Senden: lieber einmal zu wenig als doppelt
+
 def send_vip_werbung():
     """v60.5 FIX: Geht jetzt an die echte Telegram-Gruppe (send_telegram_gruppe), nicht
     mehr privat an den Admin-Chat. Vorher landete die Nachricht bei TELEGRAM_CHAT_ID
@@ -2730,7 +2735,7 @@ def bot_auswertung_und_berichte():
     Bericht auch nachträglich am selben Tag noch verschickt wird.
     """
     print("[Auswertung-Bot] Gestartet | Berichte – Auswertung via bot_nachschau")
-    global tagesbericht_gesendet
+    global tagesbericht_gesendet, vip_werbung_gesendet
     letzter_wochenbericht = de_now().isocalendar()[1]
     while True:
         try:
@@ -2738,7 +2743,9 @@ def bot_auswertung_und_berichte():
             if now.hour >= TAGESBERICHT_UHRZEIT and tagesbericht_gesendet != now.date():
                 send_tagesbericht()
             if now.hour >= VIP_WERBUNG_UHRZEIT and vip_werbung_gesendet != now.date():
-                send_vip_werbung()
+                from livebot.speicher import Speicher
+                if vip_werbung_faellig(Speicher(), now.date().isoformat()): send_vip_werbung()
+                else: vip_werbung_gesendet = now.date()
             aktuelle_woche = now.isocalendar()[1]
             if now.weekday() == 0 and aktuelle_woche != letzter_wochenbericht:
                 send_wochenbericht()
