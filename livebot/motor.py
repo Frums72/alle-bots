@@ -213,7 +213,7 @@ class Motor:
     def hintergrund(self, s, jetzt):
         """Zusatzzeilen vor dem Spiel, wichtigste zuerst (die Nachricht zeigt nur die erste)."""
         weg = self.ausfaelle(jetzt).get(s.id, {})
-        aus = [f"⚠️ {x}" for x in self.w.torjaeger_fehlt(s, weg)] + [f"🏁 {x}" for x in self.w.bedeutung(s)[:2]]
+        aus = [f"⚠️ {x}" for x in self.w.torjaeger_fehlt(s, weg)]
         n = [f"{t.name} {len(weg[t.id])}" for t in (s.heim, s.gast) if weg.get(t.id)]
         if n: aus.append("🏥 Ausfälle: " + ", ".join(n))
         return aus[:4]
@@ -277,6 +277,15 @@ class Motor:
             self.bildstand.pop(t["id"], None)
             N.aendere(t["kanal"], t["nachricht"], N.fertig(json.loads(t["embed"]), status, f"{s.heim.name} {h}:{a} {s.gast.name}" if s and s.phase != "abgesagt" else ""), self.karte(s, t, status) if s else None)
             print(f"[Auswertung] {status}: {t['paarung']} | {t['text']} | {erg}")
+
+    def stil(self, jetzt):
+        """Offene Tipps nach einem Update einmal auf den neuen Stil bringen."""
+        if self.nachschau.get("stil") or not self.plan: return
+        self.nachschau["stil"] = jetzt
+        for t in self.db.frage("SELECT * FROM tipps WHERE status='offen' AND art NOT LIKE 'lz_%'"):
+            alt = json.loads(t["embed"]); neu = N.glatt(alt); s = self.plan.get(t["spiel"])
+            if neu == alt or not s: continue
+            if N.aendere(t["kanal"], t["nachricht"], neu, self.karte(s, t)): self.db.setze(t["id"], embed=json.dumps(neu)); print(f"[Stil] erneuert: {t['paarung']}")
 
     def frisch(self, s, t):
         """Spielstand im Bild nachziehen, sobald sich etwas ändert (Tor, Anpfiff, Halbzeit)."""
@@ -363,7 +372,7 @@ class Motor:
     # ── Schleife ────────────────────────────────────────────────────
     def runde(self, jetzt=None):
         jetzt = jetzt or time.time(); self.status = ""
-        for f in (self.tagesplan, self.ergebnisse, self.ergebnisse_fd, self.beobachte, lambda j: self.werte_aus(self.plan, j), lambda j: self.vorher(self.plan, j), lambda j: self.tagestipp(self.plan, j), self.langzeit, self.tafel):
+        for f in (self.tagesplan, self.ergebnisse, self.ergebnisse_fd, self.stil, self.beobachte, lambda j: self.werte_aus(self.plan, j), lambda j: self.vorher(self.plan, j), lambda j: self.tagestipp(self.plan, j), self.langzeit, self.tafel):
             try: f(jetzt)
             except fussball.DatenFehler as e: self.status = f"Fehler: {e}"; print(f"[Live-Bot] {e}")
             except Exception: traceback.print_exc()      # ein Fehler in einem Teil stoppt die anderen nicht

@@ -111,6 +111,8 @@ w5 = wissen.Wissen(); P = lambda i, h, a: fussball.Spiel(i, "ger.1", "", t0, "vo
 w5.plan = {"ger.1": [P("1", "M'gladbach", "Bayern"), P("2", "Dortmund", "Leipzig"), P("3", "Mainz", "Köln")]}
 for h, a, soll in (("Borussia Dortmund", "RB Leipzig", "2"), ("FSV Mainz 05", "1. FC Köln", "3"), ("Borussia Mönchengladbach", "Bayern München", "1"), ("Hamburger SV", "Freiburg", None)):
     e = w5.zuordnen(P("9", h, a)); assert (e.id if e else None) == soll, (h, a, e)
+alt = {"author": {"name": "BettingLab"}, "color": 1, "footer": {"text": "BettingLab · 18+"}, "description": "x **FREE BET**\n\n🎯 **über 2.5 Tore** ab 1.56\n⚽ A - B\n🏆 Primeira Liga/Portugal\n💰 0.5/10\n-# 🏁 A: Platz 2"}
+neu_ = N.glatt(alt); assert "(Quote ab 1.56)" in neu_["description"] and "Liga / Portugal" in neu_["description"] and "0.5/10" in neu_["description"] and "🏁" not in neu_["description"] and N.glatt(neu_) == neu_
 # Verlängerung, unterbrochen
 s = S(3, 2, "ende", 120); s.nach90 = (2, 2); assert A("ueber", 4.5, "", s) is False and A("sieg", 0, "h", s) is False
 assert A("hz1", .5, "", S(0, 0, "unterbrochen", 20)) is None

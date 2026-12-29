@@ -68,7 +68,7 @@ def starte():
         c, d = _anfrage("GET", f"/channels/{i}")
         if c == 200:
             gid = gid or d.get("guild_id")
-            if _anfrage("POST", f"/channels/{i}/typing")[0] == 204: BEREIT.add(n)
+            BEREIT.add(n)          # bewusst ohne Schreibtest: der zeigt allen "schreibt ..." an
         print(f"[Discord] Kanal {n}: " + (f"#{d.get('name')} ✅" if n in BEREIT else f"❌ kein Zugriff (HTTP {c})"))
     g = next((g for g in server or [] if isinstance(g, dict) and g.get("id") == gid), {}) if c2 == 200 else {}
     if g.get("icon"): bild.LOGO["url"] = f"https://cdn.discordapp.com/icons/{gid}/{g['icon']}.png?size=256"
@@ -110,6 +110,14 @@ def tipp(s, t, infos=()):
     if not live: z.append(f"⌚️ <t:{int(s.start)}:t>")
     z.append(f"{EMOJI['cash']} {einsatz(t):g}/10" + (" (Live)" if live else ""))
     return _huelle(z + [f"-# {i}" for i in list(infos)[:1]], ROT_LIVE if live else GOLD)
+
+
+def glatt(embed):
+    """Älteren Tipp auf den heutigen Stil bringen (Text und Fußzeile)."""
+    z = [x for x in embed["description"].split("\n") if not x.startswith("-# 🏁")]
+    z = [re.sub(r"\*\* ab ([\d.]+)$", r"** (Quote ab \1)", x) for x in z]
+    z = [re.sub(r"(?<! )/(?! )", " / ", x) if x.startswith("🏆") else x for x in z]
+    return {**embed, "description": "\n".join(z), "footer": _huelle([""], 0)["footer"]}
 
 
 def langzeit(titel, t, liga, bis):
