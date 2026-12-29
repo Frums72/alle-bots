@@ -52,7 +52,7 @@ m.werte_aus(spiel(mi=43, h=0, phase="hz1"), t0 + 180); m.werte_aus(spiel(mi=44, 
 assert not any("✅" in e[2]["description"] for e in edit)
 m.werte_aus(spiel(mi=90, h=3, phase="ende"), t0 + 4000); assert "✅✅✅✅" in edit[-1][2]["description"]; n = len(edit)
 m.werte_aus(spiel(mi=90, h=3, phase="ende"), t0 + 4100); assert len(edit) == n
-m.tafel(t0 + 4100); m.tafel(t0 + 4160); assert [p[0] for p in post].count("QUOTE") == 1 and "TREFFERQUOTE" in post[-1][1]["description"]   # eine Statistik-Nachricht
+m.tafel(t0 + 4100); m.tafel(t0 + 4160); assert [p[0] for p in post].count("QUOTE") == 1 and "BETTINGLAB HEUTE" in post[-1][1]["description"]   # eine Statistik-Nachricht
 m.tafelstand = None; m.tafel(t0 + 4200); assert edit[-1][0] == "QUOTE" and [p[0] for p in post].count("QUOTE") == 1                   # danach nur noch ändern
 m2 = neu(); post.clear(); W2 = spiel(mi=40, phase="hz1"); W2["1"].start = t0 - 3600; m2.live(W2, t0); assert not post          # hängende Spieluhr -> kein Tipp
 viele = {str(i): S(id=str(i), mi=40, phase="hz1", **druck) for i in range(30)}            # Obergrenzen
@@ -125,14 +125,24 @@ assert e["karten_ueber"]["status"] == "gewonnen" and e["karten_ueber"]["fertig"]
 from livebot import statistik
 assert statistik.serie([True, True, True, False, True]) == (1, 3) and statistik.serie([]) == (0, 0) and statistik.serie([False]) == (0, 0)
 zr = {n: (a, b) for n, a, b in statistik.zeitraeume(datetime.datetime(2026, 12, 30, 22, 30, tzinfo=datetime.timezone.utc).timestamp())}; iso_ = lambda x: datetime.datetime.fromtimestamp(x, datetime.timezone.utc).isoformat()[:16]
-assert iso_(zr["Heute"][0]) == "2026-12-29T23:00" and iso_(zr["Diese Woche"][0]) == "2026-12-27T23:00" and iso_(zr["Dieser Monat"][0]) == "2026-11-30T23:00"
-assert iso_(statistik.zeitraeume(datetime.datetime(2026, 7, 5, 12, tzinfo=datetime.timezone.utc).timestamp())[0][1]) == "2026-07-04T22:00"
+assert iso_(zr["Heute"][0]) == "2026-12-30T05:00" and iso_(zr["Diese Woche"][0]) == "2026-12-28T05:00" and iso_(zr["Dieser Monat"][0]) == "2026-12-01T05:00"
+assert iso_(statistik.zeitraeume(datetime.datetime(2026, 7, 5, 12, tzinfo=datetime.timezone.utc).timestamp())[0][1]) == "2026-07-05T04:00"
 td = speicher.Speicher(":memory:")
 for i, st_ in enumerate(["gewonnen", "verloren", "gewonnen", "gewonnen", "offen", "offen", "offen", "offen"]): td.neu(spiel=str(i), art="tore", text="über 2.5 Tore", paarung=f"Heim {i} – Gast {i}", status=st_, fertig=t0 + i, start=t0 + (i - 5) * 600, zeit=t0, einsatz=.5, embed="{}")
 pl = {"4": S(2, 1, "hz2", 63, id="4", start=t0 - 600)}; e_, dd, v1 = statistik.baue(td, t0 + 60, pl)
 assert len(dd["offen"]) == 3 and (dd["offen"][0]["stand"], dd["offen"][0]["info"]) == ("2 : 1", "LIVE 63'") and [x["gut"] for x in dd["vorbei"]] == [True, True, False] and (dd["serie"], dd["rekord"]) == (2, 2)
 pl["4"].minute = 64; assert statistik.baue(td, t0 + 60, pl)[2] != v1 and tafel_echt(dd)[:4] == b"\x89PNG"      # neue Spielminute -> Tafel wird erneuert
 assert tafel_echt(statistik.baue(speicher.Speicher(":memory:"), t0)[1])[:4] == b"\x89PNG"      # noch keine Tipps
+# Jeden Tag eine neue Nachricht, die alte wird zum Tagesabschluss
+dt = lambda *a: datetime.datetime(*a, tzinfo=datetime.timezone.utc).timestamp()
+tm = neu(); post.clear(); edit.clear(); tm.db.merke("tafel", "alt")      # alte Form des Merkers
+tip = lambda i, st_, f_: tm.db.neu(spiel=i, art="tore", text="über 2.5 Tore", paarung=f"Heim {i} – Gast {i}", status=st_, fertig=f_, start=f_ - 6000, zeit=f_ - 3000, einsatz=.5, embed="{}", ergebnis="Endstand 2:1", chance=.7)
+tip("a", "gewonnen", dt(2026, 12, 29, 21)); tm.tafel(dt(2026, 12, 29, 22)); assert not post and edit[-1][1] == "alt"
+tip("b", "verloren", dt(2026, 12, 30, 1)); tm.tafel(dt(2026, 12, 30, 1, 5)); assert not post and "1 von 2 richtig" in edit[-1][2]["description"]      # nach Mitternacht: gleicher Wett-Tag
+tm.tafel(dt(2026, 12, 30, 6)); assert not post and "TAGESABSCHLUSS" in edit[-1][2]["description"] and "Dienstag, 29.12." in edit[-1][2]["description"]; z_ = len(edit)
+tm.tafel(dt(2026, 12, 30, 6, 30)); assert len(edit) == z_ and not post
+tm.tafel(dt(2026, 12, 30, 9)); assert len(post) == 1 and "Mittwoch, 30.12." in post[0][1]["description"] and "Noch kein Ergebnis" in post[0][1]["description"]
+tip("c", "gewonnen", dt(2026, 12, 30, 15)); tm.tafel(dt(2026, 12, 30, 15, 1)); assert len(post) == 1 and "✅ Heim c – Gast c **2:1**" in edit[-1][2]["description"] and len(edit[-1][2]["fields"]) == 6
 # Einsatz und Highbet
 from livebot import regeln as RR
 TT = lambda art, c, q=None: RR.Tipp(art, "ueber", 2.5, "", "Über 2,5 Tore", c, quote=q)

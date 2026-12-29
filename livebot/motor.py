@@ -331,15 +331,27 @@ class Motor:
         for t in self.db.frage("SELECT id, spiel FROM tipps WHERE daten IS NULL AND art NOT LIKE 'lz_%'"):      # Wappen merken: der Tagesplan ist morgen weg
             s = self.plan.get(t["spiel"])
             if s: self.db.setze(t["id"], daten=json.dumps({"wh": s.heim.logo, "wg": s.gast.logo}))
+        tag = statistik.wett_tag(jetzt).isoformat(); m = self.db.merker("tafel")
+        if m and not isinstance(m, dict): m = {"id": m, "tag": tag}; self.db.merke("tafel", m)      # ältere Form
+        if m and m["tag"] != tag:      # neuer Tag: alte Nachricht wird zum Tagesabschluss und bleibt stehen
+            if not m.get("zu"):
+                embed, daten, _ = statistik.baue(self.db, uhr.mittag(m["tag"]), abschluss=True)
+                if N.aendere("QUOTE", m["id"], embed, self.tafelbild(daten)) is None and uhr.de(jetzt).hour < 9: return      # Discord gerade nicht erreichbar -> nächste Runde
+                m["zu"] = True; self.db.merke("tafel", m)
+            if uhr.de(jetzt).hour < 9: return
+            m = None; self.tafelstand = None
         embed, daten, stand = statistik.baue(self.db, jetzt, self.plan)
         if stand == self.tafelstand: return
-        try: png = bild.tafel(daten)
-        except Exception: traceback.print_exc(); png = None
-        i = self.db.merker("tafel"); r = N.aendere("QUOTE", i, embed, png) if i else False
+        png = self.tafelbild(daten); r = N.aendere("QUOTE", m["id"], embed, png) if m else False
         if r is False:
-            m = N.sende("QUOTE", embed, png); r = bool(m)
-            if m: self.db.merke("tafel", m.get("id"))
+            neu = N.sende("QUOTE", embed, png); r = bool(neu)
+            if neu: self.db.merke("tafel", {"id": neu.get("id"), "tag": tag})
         if r: self.tafelstand = stand
+
+    @staticmethod
+    def tafelbild(daten):
+        try: return bild.tafel(daten)
+        except Exception: traceback.print_exc(); return None
 
     # ── Schleife ────────────────────────────────────────────────────
     def runde(self, jetzt=None):
