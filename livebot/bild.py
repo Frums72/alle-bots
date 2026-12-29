@@ -178,18 +178,9 @@ def _ring(gr, dick, anteil, oben, unten):
     return spur.resize((gr, gr), Image.LANCZOS), m.resize((gr, gr), Image.LANCZOS), _verlauf((gr, gr), oben, unten)
 
 
-def _flamme(gr):
-    """Flamme mit Farbverlauf und hellem Kern."""
-    def kurve(p, n=24):      # aneinandergehängte Bézierbögen
-        aus = []
-        for a, b, c, e in p: aus += [tuple((1 - u) ** 3 * a[i] + 3 * (1 - u) ** 2 * u * b[i] + 3 * (1 - u) * u * u * c[i] + u ** 3 * e[i] for i in (0, 1)) for u in (q / n for q in range(n))]
-        return aus
-    aussen = kurve([((.52, .02), (.60, .20), (.88, .36), (.88, .64)), ((.88, .64), (.88, .86), (.70, .98), (.50, .98)), ((.50, .98), (.28, .98), (.12, .84), (.12, .62)), ((.12, .62), (.12, .46), (.22, .36), (.28, .24)), ((.28, .24), (.32, .34), (.35, .40), (.41, .42)), ((.41, .42), (.48, .32), (.44, .14), (.52, .02))])
-    innen = kurve([((.53, .46), (.57, .58), (.70, .64), (.70, .78)), ((.70, .78), (.70, .90), (.61, .95), (.50, .95)), ((.50, .95), (.39, .95), (.31, .89), (.31, .77)), ((.31, .77), (.31, .68), (.37, .64), (.40, .57)), ((.40, .57), (.42, .62), (.44, .64), (.47, .64)), ((.47, .64), (.51, .60), (.50, .52), (.53, .46))])
-    g = gr * 4; aus = Image.new("RGBA", (gr, gr), (0, 0, 0, 0))
-    for form, o, u in ((aussen, (255, 176, 32), (240, 52, 40)), (innen, (255, 244, 170), (255, 170, 40))):
-        m = Image.new("L", (g, g)); ImageDraw.Draw(m).polygon([(x * g, y * g) for x, y in form], fill=255); m = m.resize((gr, gr), Image.LANCZOS); aus.paste(_verlauf((gr, gr), o, u).convert("RGBA"), (0, 0), m)
-    return aus
+@functools.lru_cache(4)
+def _flamme(h):
+    b = Image.open(os.path.join(os.path.dirname(ORDNER), "bilder", "flamme.png")).convert("RGBA"); return b.resize((round(b.width * h / b.height), h), Image.LANCZOS)
 
 
 def _zeichen(b, x, y, gut, gr=56):
@@ -216,8 +207,8 @@ def tafel(t):
     # Links: Siegesserie, ab 3 mit Flamme
     x = 205
     if hot:
-        f = _flamme(230); b.paste(f, (x - 115, 128), f); d.text((x, 300), str(t["serie"]), font=schrift(104 if t["serie"] < 10 else 88), fill=WEISS, anchor="mm", stroke_width=5, stroke_fill=(170, 40, 20))
-        _pille(d, x, 392, "ON FIRE" if t["serie"] >= 5 else "HOT", ORANGE, schrift(42), 26); d.text((x, 446), "SIEGE IN FOLGE", font=schrift(32), fill=WEISS, anchor="mm")
+        f = _flamme(310); _schein(b, x, 270, 270, (255, 90, 10), .55); b.paste(f, (x - f.width // 2, 60), f); d.text((x, 285), str(t["serie"]), font=schrift(118 if t["serie"] < 10 else 98), fill=WEISS, anchor="mm", stroke_width=7, stroke_fill=(120, 18, 8))
+        _pille(d, x, 402, "ON FIRE" if t["serie"] >= 5 else "HOT", ORANGE, schrift(42), 26); d.text((x, 458), "SIEGE IN FOLGE", font=schrift(32), fill=WEISS, anchor="mm")
     else: d.text((x, 282), str(t["serie"]), font=schrift(150), fill=WEISS, anchor="mm"); d.text((x, 386), "SIEG IN FOLGE" if t["serie"] == 1 else "SIEGE IN FOLGE", font=schrift(34), fill=GRAU, anchor="mm")
     # Rechts: Rekordserie und Einheiten
     x = W - 205; e = t["einheiten"]
