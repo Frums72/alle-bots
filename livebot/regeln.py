@@ -26,6 +26,7 @@ class Tipp:
     gruende: list = field(default_factory=list)
     quote: float = None
     anbieter: str = ""
+    p_fuer: object = None      # Ecken/Karten: Funktion (Richtung, Linie) -> Chance
 
     @property
     def fair(self): return 1 / self.chance
@@ -41,6 +42,7 @@ def _quote(s, t):
         w = q.get(f"{p}_{t.markt}")
     if t.markt == "sieg":
         w = q.get(f"{p}_heim" if t.seite == "h" else f"{p}_gast")
+    if t.markt == "beide" and p == "vor": w = q.get("vor_beide")
     if w:
         t.quote, t.anbieter = w, q.get("anbieter", "")
     return t
@@ -102,9 +104,9 @@ def live(s, erw, ek):
     if ek[2] and 30 <= mi <= 72:
         ab = abs(h.tore - a.tore)
         for art, erwart, bisher, mu in (("ecken", ek[0], s.ecken, M.rest_ecken(ek[0], mi, s.ecken, ab, s.schuesse)),
-                                        ("karten", ek[1], s.gelb, M.rest_karten(ek[1], mi, s.gelb, ab, h.fouls + a.fouls))):
+                                        ("karten", ek[1], s.karten, M.rest_karten(ek[1], mi, s.karten, ab, h.fouls + a.fouls))):
             if bisher < (3 if art == "ecken" else 1): continue
-            wort = "Ecken" if art == "ecken" else "Gelbe Karten"
+            wort = "Ecken" if art == "ecken" else "Karten"
             wahl = []
             for k in range(0, 16):
                 l = bisher + k + .5; p = M.p_mehr_als_breit(mu, l - bisher, art)
@@ -115,9 +117,10 @@ def live(s, erw, ek):
             tempo = bisher / (max(1, erwart * mi / 90))
             # nur tippen, wenn das Spiel vom Üblichen abweicht - sonst ist es ein Allerwelts-Tipp
             if (r == "ueber" and tempo < 1.25) or (r == "unter" and tempo > .8): continue
+            pf = lambda ri, li, mu=mu, b=bisher, art=art: (lambda x: x if ri == "ueber" else 1 - x)(M.p_mehr_als_breit(mu, li - b, art)) if li > b else 0
             aus.append(Tipp(art, f"{art}_{r}", l, "", f"{'Über' if r == 'ueber' else 'Unter'} {de(l)} {wort}", p,
-                            [f"Bisher {bisher} {wort} ({(h.ecken if art == 'ecken' else h.gelb)}:{(a.ecken if art == 'ecken' else a.gelb)}), üblich wären im ganzen Spiel {de(erwart)}",
-                             f"Modell erwartet noch {de(mu)}"] + ([_schuesse(s)] if art == "ecken" else [f"Fouls {h.fouls}:{a.fouls}"])))
+                            [f"Bisher {bisher} {wort} ({(h.ecken if art == 'ecken' else h.gelb + h.rot)}:{(a.ecken if art == 'ecken' else a.gelb + a.rot)}), üblich wären im ganzen Spiel {de(erwart)}",
+                             f"Modell erwartet noch {de(mu)}"] + ([_schuesse(s)] if art == "ecken" else [f"Fouls {h.fouls}:{a.fouls}"]), p_fuer=pf))
     return [_quote(s, t) for t in aus if t.chance <= MAX]
 
 
@@ -136,6 +139,19 @@ def vorher(s, erw):
     return sorted((_quote(s, t) for t in aus if .58 <= t.chance <= .75), key=lambda t: -t.chance)
 
 
+def mit_live_quote(t, q):
+    """Setzt die echte Live-Quote. Ecken/Karten: nimmt die Linie, die der Anbieter wirklich hat. None = nicht wettbar oder zu niedrig."""
+    if t.p_fuer:
+        art, ri = t.markt.rsplit("_", 1); wahl = [(l, w, t.p_fuer(ri, l)) for (m, l, _), w in q.items() if m == t.markt]
+        wahl = [x for x in wahl if .60 <= x[2] <= MAX and x[1] * x[2] >= .93 and x[1] >= 1.20]
+        if not wahl: return None
+        t.linie, t.quote, t.chance = max(wahl, key=lambda x: x[1] * x[2])
+        t.text = f"{'Über' if ri == 'ueber' else 'Unter'} {de(t.linie)} {'Ecken' if art == 'ecken' else 'Karten'}"
+        return t
+    t.quote = q.get((t.markt, t.linie, t.seite))
+    return t if t.quote and preis_ok(t) else None
+
+
 def preis_ok(t):
     """Bekannte Quote deutlich unter dem fairen Preis? Dann lohnt sich der Tipp nicht."""
     return t.quote is None or (t.quote >= 1.20 and t.quote * t.chance >= .93)
@@ -144,6 +160,7 @@ def preis_ok(t):
 # ── Auswertung ──────────────────────────────────────────────────────────
 def tore_90(s):
     """Tore nach 90 Minuten (ohne Verlängerung und Elfmeterschießen)."""
+    if s.nach90: return s.nach90[0], s.nach90[1], True
     if s.phase == "ende" and s.minute > 95 or s.phase == "verl":
         h = sum(1 for x, w in s.tore if w == "h" and x <= 5400); a = sum(1 for x, w in s.tore if w == "a" and x <= 5400)
         return h, a, True
@@ -153,7 +170,7 @@ def tore_90(s):
 def auswerten(markt, linie, seite, s):
     """True gewonnen, False verloren, None offen, 'storno' nicht wertbar."""
     if s.phase == "abgesagt": return "storno"
-    if s.phase == "vor": return None
+    if s.phase in ("vor", "unterbrochen"): return None
     h, a, lang = tore_90(s); fertig = s.phase in ("ende", "verl")
     if markt == "hz1":
         w = sum(1 for x, _ in s.tore if x <= 2700) if s.phase != "hz1" else s.summe
@@ -164,7 +181,7 @@ def auswerten(markt, linie, seite, s):
     elif markt == "sieg":
         return (h > a if seite == "h" else a > h) if fertig else None
     else:
-        w = s.ecken if markt.startswith("ecken") else s.gelb
+        w = s.ecken if markt.startswith("ecken") else s.karten
         if lang or (fertig and not s.hat_stats): return "storno"      # ohne Statistik nie als verloren zählen
     if w > linie: return not markt.endswith("unter")
     return markt.endswith("unter") if fertig else None

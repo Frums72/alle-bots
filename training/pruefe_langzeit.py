@@ -2,11 +2,11 @@
 import os, sys, pickle
 from collections import defaultdict
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from livebot import espn, wissen, langzeit as L
+from livebot import fussball, wissen, langzeit as L
 G = [g for g in pickle.load(open(f"{sys.argv[1]}/g.pkl", "rb")) if g["st"] == "STATUS_FULL_TIME"]
 def spiel(g):
-    t = lambda p: espn.Team(g[p], g[p + "n"], "", g[p + "g"], int(g.get(p + "totalShots", 0)), int(g.get(p + "shotsOnTarget", 0)))
-    return espn.Spiel(g["id"], g["l"], g["l"], espn.zeit(g["t"]), "ende", 90, t("h"), t("a"), kuerzel=g["l"])
+    t = lambda p: fussball.Team(g[p], g[p + "n"], "", g[p + "g"], int(g.get(p + "totalShots", 0)), int(g.get(p + "shotsOnTarget", 0)))
+    return fussball.Spiel(g["id"], g["l"], g["l"], fussball.zeit(g["t"]), "ende", 90, t("h"), t("a"), kuerzel=g["l"])
 def tab(gs):
     p, d = defaultdict(int), defaultdict(int)
     for g in gs:

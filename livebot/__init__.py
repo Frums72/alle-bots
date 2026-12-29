@@ -1,1 +1,1 @@
-"""BettingLab Live-Bot (Discord): ESPN-Daten, geprüftes Modell, eigene Auswertung."""
+"""BettingLab Live-Bot (Discord): API-Football und football-data.org, geprüftes Modell, eigene Auswertung."""

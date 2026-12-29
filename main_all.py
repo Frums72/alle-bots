@@ -84,7 +84,7 @@ from datetime import datetime, timezone, timedelta
 #  tatsächlich läuft, statt zu raten ob ein Deploy wirklich durchgekommen ist.
 # ============================================================
 BOT_VERSION      = "v61.0"
-BOT_VERSION_INFO = "Neuer Discord-Live-Bot (ESPN-Daten, geprüftes Modell)"
+BOT_VERSION_INFO = "Neuer Discord-Live-Bot (API-Football, geprüftes Modell)"
 
 # ============================================================
 #  KONFIGURATION
@@ -997,14 +997,13 @@ def _safe_int(val, default=0):
         return default
 
 def ls_get_live_matches():
-    """v61: Quelle ist jetzt ESPN (kostenlos) statt livescore-api.com."""
+    """v61: nimmt die Spiele, die der Live-Bot zuletzt gesehen hat - kostet keine eigene Abfrage."""
     try:
-        from livebot import espn
         return [{"id":s.id,"home":{"id":s.heim.id,"name":s.heim.name},"away":{"id":s.gast.id,"name":s.gast.name},
                  "scores":{"score":f"{s.heim.tore} - {s.gast.tore}"},"time":str(s.minute),
                  "status":"HALF TIME BREAK" if s.phase == "pause" else "IN PLAY",
                  "competition":{"id":s.liga_id,"name":s.liga},"country":{"name":""}}
-                for s in espn.spiele() if s.laeuft]
+                for s in list(global_livebot["m"].plan.values()) if s.laeuft] if global_livebot.get("m") else []
     except Exception as e:
         print(f"  [API] Live-Spiele Fehler: {type(e).__name__}")
         return []
@@ -6887,7 +6886,7 @@ if __name__ == "__main__":
     print("=" * 55)
     print(f"  ⚽ BETLABLIVE {BOT_VERSION} – {BOT_VERSION_INFO}")
     print(f"  ⚽ BUILD-CHECK: Wenn du diese Zeile im Railway-Log NICHT siehst, läuft ein alter Stand!")
-    print("  Discord: livebot/ (ESPN) | Telegram: Befehle und VIP-Info")
+    print("  Discord: livebot/ (API-Football) | Telegram: Befehle und VIP-Info")
     print("=" * 55 + "\n")
 
     # ── API-Key Validierung vor Start ─────────────────────

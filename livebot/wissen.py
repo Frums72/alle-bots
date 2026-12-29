@@ -1,10 +1,11 @@
-"""Hintergrundwissen: Teamstärken, Tabelle, Aufstellung, Nachrichten."""
-import datetime as D, math, threading, time
+"""Hintergrundwissen: Teamstärken, Form, Tabelle."""
+import copy, json, math, os, threading, time
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
-from . import espn, modell as M
+import difflib, re, unicodedata
+from . import fdorg, fussball, modell as M
 
 TAG = 86400
+EK = json.load(open(os.path.join(os.path.dirname(__file__), "liga.json")))      # Liga -> übliche Ecken und Karten je Spiel
 KO = ("final", "round-of", "knockout", "playoff", "play-off", "quarter", "semi", "relegation", "promotion")
 
 
@@ -18,36 +19,36 @@ class Wissen:
         self.ligen_namen = {}
         self.stand = 0.0
         self._cache = {}
+        self.plan = {}                         # Liga -> alle Spiele der Saison (football-data.org)
+        self.jahr = {}; self.schuetzen = {}
 
     # ── Vergangenheit ───────────────────────────────────────────────
-    def lade(self, monate=8, jetzt=None):
-        heute = D.datetime.fromtimestamp(jetzt or time.time(), D.timezone.utc)
-        ms = []
-        j, m = heute.year, heute.month
-        for _ in range(monate):
-            ms.append(f"{j}{m:02d}"); m -= 1
-            if m == 0: j, m = j - 1, 12
-        def eins(x):
-            try: return espn.spiele(x[0], x[1])
-            except espn.EspnFehler as e: return e
-        with ThreadPoolExecutor(4) as p:
-            teile = list(p.map(eins, [(l, x) for l in espn.LIGEN for x in ms]))
-        fehler = [t for t in teile if isinstance(t, Exception)]
-        alle = {s.id: s for t in teile if isinstance(t, list) for s in t}
-        if len(fehler) > len(teile) / 3 or not alle:
-            raise espn.EspnFehler(f"Verlauf: {len(fehler)} von {len(teile)} Abrufen fehlgeschlagen")
-        self.uebernimm(sorted(alle.values(), key=lambda s: s.start))
-        print(f"[Wissen] {sum(s.phase == 'ende' for s in alle.values())} vergangene Spiele, {len(self.verlauf)} Teams, {len(fehler)} Abrufe fehlgeschlagen")
+    def lade(self):
+        """Spielpläne der großen Ligen holen (eine Abfrage je Liga). Ohne sie läuft der Bot weiter, nur ohne Form und Langzeit."""
+        plan, jahr, tor = {}, {}, {}
+        for k in fdorg.LIGA:
+            try:
+                jahr[k], plan[k] = fdorg.saison(k)
+                if k in fdorg.ZONEN: tor[k] = fdorg.schuetzen(k)
+            except fussball.DatenFehler as e: print(f"[Wissen] {e}")
+        if plan: self.uebernimm(plan, jahr, tor)
+        print(f"[Wissen] {len(plan)} Ligen, {sum(s.phase == 'ende' for p in plan.values() for s in p)} gespielte Spiele dieser Saison")
+        self.stand = time.time(); return bool(plan)
 
-    def uebernimm(self, spiele):
+    def uebernimm(self, plan, jahr=None, tor=None):
         neu = Wissen()
-        for s in spiele:
-            if s.kuerzel: neu.ligen_namen[s.liga_id] = s.kuerzel
-            if s.phase == "ende": neu._lerne(s)
+        for s in sorted((s for p in plan.values() for s in p if s.phase == "ende"), key=lambda s: s.start): neu._lerne(s)
         with self.lock:
-            for k in ("verlauf", "letzte", "ecken", "karten", "liga", "liga_ek", "ligen_namen"):
-                setattr(self, k, getattr(neu, k))
-            self.stand = time.time(); self._cache = {}
+            for k in ("verlauf", "letzte", "ecken", "karten", "liga", "liga_ek"): setattr(self, k, getattr(neu, k))
+            self.plan, self.jahr, self.schuetzen = plan, jahr or {}, tor or {}; self._cache = {}
+
+    def zuordnen(self, s):
+        """Die Team-Nummern beider Anbieter unterscheiden sich: gleiches Spiel über Liga, Anstoß und Namen finden."""
+        kand = [x for x in self.plan.get(s.kuerzel, []) if abs(x.start - s.start) < 3 * 3600]
+        if not kand: return None
+        w = lambda x: min(aehnlich(x.heim.name, s.heim.name), aehnlich(x.gast.name, s.gast.name)) + aehnlich(x.heim.name, s.heim.name) + aehnlich(x.gast.name, s.gast.name)
+        b = max(kand, key=w)
+        return b if w(b) >= 1.5 or (len(kand) == 1 and w(b) >= .9) else None
 
     def _lerne(self, s):
         tag, h, a = s.start / TAG, s.heim, s.gast
@@ -79,7 +80,11 @@ class Wissen:
         return M.markt_erwartung(p25, z[0] / g, z[2] / g)
 
     def erwartung(self, s, ausfall_h=None, ausfall_a=None):
-        """(Tore Heim, Tore Gast, sicher?)  sicher = Quote oder genug eigene Daten vorhanden."""
+        """(Tore Heim, Tore Gast, sicher?)  Quote zuerst; ohne Quote zählt die eigene Stärke-Rechnung."""
+        z = self.zuordnen(s) if self.plan else None
+        if self.plan and not z:                       # keine Vergangenheit bekannt -> allein nach Quote
+            mk = self.markt(s); return (*mk, True) if mk else (1.45, 1.20, False)
+        if z: z = copy.copy(z); z.quoten = s.quoten; s = z
         with self.lock:
             tag = s.start / TAG
             lh, la, _ = self.liga[s.liga_id]
@@ -93,6 +98,8 @@ class Wissen:
         return h, a, bool(mk) or (wh > 4 and wa > 4)
 
     def erw_ecken_karten(self, s):
+        """(Ecken, Karten, genug Daten?)"""
+        if s.kuerzel in EK and not self.ecken: return (*EK[s.kuerzel], True)
         with self.lock:
             ce, ck, _ = self.liga_ek[s.liga_id]
             def mittel(d, l):
@@ -101,84 +108,58 @@ class Wissen:
             e, n = mittel(self.ecken, ce); k, _ = mittel(self.karten, ck)
         return e, k, n >= 10
 
-    def formzeile(self, team_id, vor=None):
-        with self.lock:
-            l = [x for x in self.letzte[team_id] if vor is None or x[0] < vor][-5:]
-        if not l: return None
-        z = "".join("🟢" if t > g else "🟡" if t == g else "🔴" for _, _, t, g, _ in l)
-        return z, sum(x[2] for x in l) / len(l), sum(x[3] for x in l) / len(l), len(l)
+    def form(self, s):
+        """{'h': 'SUNSS', 'a': ...} aus Sicht der Teams, ältestes Spiel zuerst"""
+        z = self.zuordnen(s)
+        if not z: return None
+        with self.lock: f = lambda t: "".join("S" if a > b else "U" if a == b else "N" for x, _, a, b, _ in [y for y in self.letzte[t.id] if y[0] < s.start][-5:])
+        return {"h": f(z.heim), "a": f(z.gast)}
 
     # ── Tabelle / Bedeutung ─────────────────────────────────────────
     def _gemerkt(self, schl, sek, f):
         x = self._cache.get(schl)
         if x and time.time() - x[0] < sek: return x[1]
         try: w = f()
-        except espn.EspnFehler as e:
+        except fussball.DatenFehler as e:
             print(f"[Wissen] {e}"); w = None
         self._cache[schl] = (time.time(), w)
         return w
 
     def bedeutung(self, s):
         """Worum geht es? Text je Team bzw. fürs ganze Spiel."""
-        aus = []
-        if any(k in s.runde.lower() for k in KO):
-            aus.append("K.-o.-Spiel" + (f" ({s.notiz})" if s.notiz else ""))
-        elif s.notiz:
-            aus.append(s.notiz)
-        if not s.kuerzel or "uefa" in s.kuerzel or "pokal" in s.kuerzel or s.kuerzel == "eng.fa" or aus:
-            return aus
-        for grp in self._gemerkt(("tab", s.kuerzel), 6 * 3600, lambda: espn.tabelle(s.kuerzel)) or []:
-            for t in (s.heim, s.gast):
+        if any(k in s.runde.lower() for k in KO): return ["K.-o.-Spiel: Wer verliert, ist raus" if "relegation" not in s.runde.lower() else "Relegation"]
+        z = self.zuordnen(s); aus = []
+        if not z or s.kuerzel not in fdorg.ZONEN: return aus
+        for grp in self._gemerkt(("tab", s.kuerzel), 6 * 3600, lambda: fdorg.tabelle(s.kuerzel)) or []:
+            for t, n in ((z.heim, s.heim.name), (z.gast, s.gast.name)):
                 x = lage(grp, t.id)
-                if x: aus.append(f"{t.name}: {x}")
+                if x: aus.append(f"{n}: {x}")
         return aus
 
-    def news(self, s, stunden=72):
-        if not s.kuerzel: return []
-        l = self._gemerkt(("news", s.kuerzel), 3600, lambda: espn.nachrichten(s.kuerzel)) or []
-        ab = time.time() - stunden * 3600; aus = []
-        for n in l:
-            # nur Meldungen, die klar zu einem der Teams gehören (keine Sammel-Artikel)
-            if n["zeit"] >= ab and n["art"] in ("Story", "HeadlineNews") and len(n["teams"]) <= 3 and n["teams"] & {s.heim.id, s.gast.id}:
-                aus.append(n)
-        return aus[:2]
-
-    # ── Aufstellung ─────────────────────────────────────────────────
-    def aufstellung(self, s, d=None):
-        """Fehlende Stammspieler laut heutiger Startelf (None = noch nicht da)."""
-        d = d or espn.details(s.id)
-        aus = {}
-        for r in d.get("rosters", []):
-            seite = "h" if r.get("homeAway") == "home" else "a"
-            elf = {str(p["athlete"]["id"]) for p in r.get("roster", []) if p.get("starter")}
-            if len(elf) != 11: continue
-            team = s.heim if seite == "h" else s.gast
-            haeufig = defaultdict(lambda: [0, ""]); n = 0
-            for ev in self._letzte_ids(d, team.id)[:4]:
-                x = self._gemerkt(("elf", ev, team.id), 7 * TAG, lambda: self._elf(ev, team.id))
-                if x:
-                    n += 1
-                    for i, name in x.items(): haeufig[i][0] += 1; haeufig[i][1] = name
-            fehlt = [v[1] for i, v in haeufig.items() if n >= 3 and v[0] >= n - 1 and i not in elf]
-            tj = team.torjaeger
-            aus[seite] = {"n": len(fehlt) if n >= 3 else None, "namen": fehlt,
-                          "torjaeger": tj[1] if tj and tj[2] >= 4 and tj[0] and str(tj[0]) not in elf else None,
-                          "formation": r.get("formation") or ""}
+    def torjaeger_fehlt(self, s, verletzte):
+        """Texte, wenn der beste Torschütze eines Teams auf der Ausfall-Liste steht."""
+        z = self.zuordnen(s); aus = []
+        if not z: return aus
+        for a, b in ((z.heim, s.heim), (z.gast, s.gast)):
+            tj = next((x for x in self.schuetzen.get(s.kuerzel, []) if x[2] == a.id and x[3] >= 4), None)
+            if tj and any(nachname(tj[1]) == nachname(n) for n in verletzte.get(b.id, [])): aus.append(f"{b.name}: Torjäger {tj[1]} ({tj[3]} Tore) fällt aus")
         return aus
 
-    @staticmethod
-    def _letzte_ids(d, team_id):
-        for x in d.get("lastFiveGames", []):
-            if str((x.get("team") or {}).get("id")) == team_id:
-                return [str(e["id"]) for e in sorted(x.get("events", []), key=lambda e: e.get("gameDate", ""), reverse=True)]
-        return []
 
-    @staticmethod
-    def _elf(ev, team_id):
-        for r in espn.details(ev).get("rosters", []):
-            if str(r["team"]["id"]) == team_id:
-                return {str(p["athlete"]["id"]): p["athlete"].get("shortName") or p["athlete"].get("displayName", "?") for p in r.get("roster", []) if p.get("starter")}
-        return {}
+FUELL = {"fc", "afc", "cf", "sc", "ac", "as", "ss", "sv", "vfl", "vfb", "tsg", "fsv", "rc", "cd", "ud", "sd", "cp", "club", "de", "1", "04", "05", "1899", "bsc", "ca", "us", "calcio", "city", "town", "united"}
+
+
+def normal(n): return re.sub(r"[^a-z0-9 ]", " ", unicodedata.normalize("NFKD", n.replace("ø", "o").replace("ß", "ss")).encode("ascii", "ignore").decode().lower()).split()
+
+
+def nachname(n): return (normal(n) or [""])[-1]
+
+
+def aehnlich(a, b):
+    """0 bis 1: Wie wahrscheinlich ist es derselbe Verein?"""
+    x, y = normal(a), normal(b); kx, ky = set(x) - FUELL or set(x), set(y) - FUELL or set(y)
+    if kx & ky: return 1.0 if set(x) == set(y) else .9
+    return difflib.SequenceMatcher(None, " ".join(x), " ".join(y)).ratio()
 
 
 def lage(grp, team_id):

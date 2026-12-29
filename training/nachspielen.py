@@ -3,7 +3,7 @@ Aufruf: python training/nachspielen.py ORDNER [AB_DATUM]"""
 import os, pickle, sys, copy
 from collections import defaultdict
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from livebot import espn, regeln as R, wissen
+from livebot import fussball, regeln as R, wissen
 O = sys.argv[1]; AB = sys.argv[2] if len(sys.argv) > 2 else "2026-10-20"
 G = pickle.load(open(f"{O}/g.pkl", "rb")); S = {x["id"]: x for x in pickle.load(open(f"{O}/s2.pkl", "rb"))}
 TORE = {"goal", "goal---header", "goal---volley", "goal---free-kick", "penalty---scored", "own-goal"}
@@ -11,8 +11,8 @@ SOT = {"shot-on-target"} | TORE - {"own-goal"}; SCH = SOT | {"shot-off-target", 
 W = wissen.Wissen(); erg = defaultdict(list); spiele = 0; proSpiel = defaultdict(int); tage = set()
 
 def spiel(g, phase="ende"):
-    t = lambda p: espn.Team(g[p], g[p + "n"], "", g[p + "g"], int(g.get(p + "totalShots", 0)), int(g.get(p + "shotsOnTarget", 0)), int(g.get(p + "wonCorners", 0)), int(g.get(p + "foulsCommitted", 0)), g.get(p + "possessionPct", 0))
-    s = espn.Spiel(g["id"], g["l"], g["l"], espn.zeit(g["t"]), phase, 90, t("h"), t("a"), kuerzel=g["l"])
+    t = lambda p: fussball.Team(g[p], g[p + "n"], "", g[p + "g"], int(g.get(p + "totalShots", 0)), int(g.get(p + "shotsOnTarget", 0)), int(g.get(p + "wonCorners", 0)), int(g.get(p + "foulsCommitted", 0)), g.get(p + "possessionPct", 0))
+    s = fussball.Spiel(g["id"], g["l"], g["l"], fussball.zeit(g["t"]), phase, 90, t("h"), t("a"), kuerzel=g["l"])
     for sek, txt, tid, tor, rot, gelb, _, sh in g["det"]:
         w = "h" if tid == g["h"] else "a"; tm = s.heim if w == "h" else s.gast
         if tor and not sh: s.tore.append((sek, w))
@@ -26,7 +26,7 @@ for g in G:
         q = {}
         for o in x["odds"]:
             if o[0] == "DraftKings":
-                q = dict(zip(("vor_linie", "vor_ueber", "vor_unter", "vor_heim", "vor_remis", "vor_gast"), [o[1]] + [espn.dezimal(z) for z in o[2:7]]))
+                q = dict(zip(("vor_linie", "vor_ueber", "vor_unter", "vor_heim", "vor_remis", "vor_gast"), [o[1]] + [fussball.dezimal(z) for z in o[2:7]]))
         s = copy.deepcopy(ende); s.quoten = {k: v for k, v in q.items() if v}
         erw = W.erwartung(s); ek = W.erw_ecken_karten(s); gesehen = set(); spiele += 1; tage.add(g["t"][:10])
         s.phase = "vor"

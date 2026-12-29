@@ -22,7 +22,7 @@ def baue(db, jetzt):
     letzte = [f"{'✅' if x['status'] == 'gewonnen' else '❌'} {x['text']} · {x['paarung']}" for x in alle[-5:][::-1]]
     g = sum(x["status"] == "gewonnen" for x in alle)
     text = f"🔴 **BETLAB TREFFERQUOTE – LIVE**\n```\n{tab}\n```" + (("\n**Zuletzt**\n" + "\n".join(letzte)) if letzte else "\nDie ersten Tipps laufen, gleich geht's los.") + f"\n\n⏳ Offen: **{offen}** · Stand <t:{int(jetzt)}:R>"
-    embed = {"description": text[:4000], "color": 0xFFC83C, "footer": {"text": "Alle Tipps werden gezählt, auch die falschen · Einheiten nur bei bekannter Quote · 18+"}}
+    embed = {"description": text[:4000], "color": 0xFFC83C, "footer": {"text": "Alle Tipps werden gezählt, auch die falschen · Einheiten nur bei bekannter Quote · Daten: API-Football, football-data.org · 18+"}}
     namen = list(dict.fromkeys(v[0] for v in R.ARTEN.values())); arten = []
     for n in namen:
         z = [x for x in alle if R.ARTEN[x["art"]][0] == n]

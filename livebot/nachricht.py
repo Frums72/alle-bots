@@ -1,7 +1,7 @@
 """Discord: Nachrichten im BetLab-Stil bauen, senden und später ändern (über den Bot, nicht über Webhooks)."""
 import json, os, re, time
 import requests
-from . import espn
+from . import fussball
 
 API = "https://discord.com/api/v10"
 KANAL = {"LIVE": os.environ.get("KANAL_LIVE", "1498314843088879736"), "SCHEINE": os.environ.get("KANAL_SCHEINE", "1510922301967958089"),
@@ -102,7 +102,7 @@ def tipp(s, t, infos=()):
     live = s.phase != "vor"
     titel = "LIVE FREE BET" if live else "FREE BET DES TAGES" if t.art == "tagestipp" else "FREE BET"
     z = [f"{EMOJI['red']} **{titel}**", "", f"🎯 **{kurz(t.text)}** {quote(t)}", f"⚽ {s.heim.name} {s.stand if live else '-'} {s.gast.name}" + (f" ({'HZ' if s.phase == 'pause' else str(s.minute) + chr(39)})" if live else ""),
-         f"🏆 {espn.liga_land(s.kuerzel, s.liga)}"]
+         f"🏆 {fussball.liga_land(s.kuerzel, s.liga)}"]
     if not live: z.append(f"⌚️ <t:{int(s.start)}:t>")
     z.append(f"{EMOJI['cash']} {einsatz(t):g}/10")
     if infos: z += [""] + [f"-# {i}" for i in infos]

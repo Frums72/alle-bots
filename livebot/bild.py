@@ -23,13 +23,25 @@ def wappen(url, gr, name="?"):
     """Echtes Vereinswappen; ohne Internet ein Kreis mit Anfangsbuchstaben."""
     f = Image.new("RGBA", (gr, gr), (0, 0, 0, 0))
     try:
-        if not url.startswith("https://"): raise ValueError
+        if not url.startswith("https://") or url.endswith(".svg"): raise ValueError
         b = _wappen(url).copy(); k = gr / max(b.size); b = b.resize((max(1, int(b.width * k)), max(1, int(b.height * k))), Image.LANCZOS)
         f.paste(b, ((gr - b.width) // 2, (gr - b.height) // 2), b)
     except Exception:
         d = ImageDraw.Draw(f); d.ellipse((2, 2, gr - 2, gr - 2), fill=(60, 70, 92))
         d.text((gr / 2, gr / 2), "".join(x[0] for x in name.split()[:2]).upper(), font=schrift(gr // 2), fill=WEISS, anchor="mm")
     return f
+
+
+@functools.lru_cache(300)
+def hauptfarbe(url):
+    """Kräftigste häufige Farbe im Wappen als Hex-Text."""
+    try: b = _wappen(url).copy()
+    except Exception: return ""
+    b.thumbnail((60, 60)); z = {}
+    for r, g, bl, a in b.getdata():
+        if a > 200 and max(r, g, bl) - min(r, g, bl) > 60: k = (r // 32, g // 32, bl // 32); z.setdefault(k, []).append((r, g, bl))
+    if not z: return ""
+    v = max(z.values(), key=len); return "%02x%02x%02x" % tuple(sum(c[i] for c in v) // len(v) for i in range(3))
 
 
 def _farbe(hexa, sonst):
@@ -65,7 +77,7 @@ def _png(b): a = io.BytesIO(); b.save(a, "PNG", optimize=True); return a.getvalu
 
 def spiel(s, liga, tipp, chance, anstoss="", form=None, status=None):
     """Spielstand-Karte. status: None | gewonnen | verloren | storno. form: {'h': 'SUNSS', 'a': ...} vor dem Spiel."""
-    b = _grund(_farbe(s.heim.farbe, (40, 90, 170)), _farbe(s.gast.farbe, (170, 50, 60))); d = ImageDraw.Draw(b)
+    b = _grund(_farbe(s.heim.farbe or hauptfarbe(s.heim.logo), (40, 90, 170)), _farbe(s.gast.farbe or hauptfarbe(s.gast.logo), (170, 50, 60))); d = ImageDraw.Draw(b)
     t, f = _passend(d, liga.upper(), 900, 34); d.text((W / 2, 46), t, font=f, fill=GRAU, anchor="mm")
     for x, m in ((235, s.heim), (W - 235, s.gast)):
         g = wappen(m.logo, 220, m.name); b.paste(g, (x - 110, 105), g)
