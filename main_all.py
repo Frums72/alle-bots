@@ -83,15 +83,15 @@ from datetime import datetime, timezone, timedelta
 #  Telegram-Startmeldung. So lässt sich immer zweifelsfrei sehen, welcher Code-Stand
 #  tatsächlich läuft, statt zu raten ob ein Deploy wirklich durchgekommen ist.
 # ============================================================
-BOT_VERSION      = "v60.7"
-BOT_VERSION_INFO = "VIP-Werbung jetzt zweisprachig (Deutsch + Englisch in einer Nachricht)"
+BOT_VERSION      = "v61.0"
+BOT_VERSION_INFO = "Neuer Discord-Live-Bot (ESPN-Daten, geprüftes Modell)"
 
 # ============================================================
 #  KONFIGURATION
 # ============================================================
 API_KEY            = os.environ.get("LIVESCORE_API_KEY","")     # v60: livescore-api.com Key (Railway-Variable setzen!)
 API_SECRET         = os.environ.get("LIVESCORE_API_SECRET","")  # v60: livescore-api.com Secret (Railway-Variable setzen!)
-TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_TOKEN",  "8706066107:AAHHVuC-M_gz-sr5sbm-7zkb7QGygfoRHoM")
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_TOKEN",  "")
 TELEGRAM_CHAT_ID   = os.environ.get("TELEGRAM_CHAT_ID","@BettingLabPubDE")
 VIP_TELEGRAM_HANDLE = os.environ.get("VIP_TELEGRAM_HANDLE", "BettingxLabs")  # v60.2 NEU: euer @Handle für die VIP-Werbung (ohne @)
 VIP_WERBUNG_UHRZEIT = 22  # v60.2 NEU: Uhrzeit (deutsche Zeit), zu der die tägliche VIP-Werbung raus geht
@@ -997,15 +997,17 @@ def _safe_int(val, default=0):
         return default
 
 def ls_get_live_matches():
+    """v61: Quelle ist jetzt ESPN (kostenlos) statt livescore-api.com."""
     try:
-        resp = api_get_with_retry(f"{LS_BASE}/matches/live.json",{})
-        raw  = (resp.json().get("data") or {}).get("match",[]) or []
+        from livebot import espn
+        return [{"id":s.id,"home":{"id":s.heim.id,"name":s.heim.name},"away":{"id":s.gast.id,"name":s.gast.name},
+                 "scores":{"score":f"{s.heim.tore} - {s.gast.tore}"},"time":str(s.minute),
+                 "status":"HALF TIME BREAK" if s.phase == "pause" else "IN PLAY",
+                 "competition":{"id":s.liga_id,"name":s.liga},"country":{"name":""}}
+                for s in espn.spiele() if s.laeuft]
     except Exception as e:
-        print(f"  [API] Live-Spiele Fehler: {e}")
+        print(f"  [API] Live-Spiele Fehler: {type(e).__name__}")
         return []
-    alle_matches = [_af_fixture_zu_intern(m) for m in raw]
-    print(f"  [API] {len(alle_matches)} Live-Spiele geladen")
-    return alle_matches
 
 # v60.3 BUGFIX: Die echte livescore-api.com Antwort sieht laut offizieller Doku so aus:
 # {"success":true,"data":{"corners":"4:13","shots_on_target":"5:3","saves":"2:2",
@@ -2177,6 +2179,9 @@ def send_tagesbericht():
     gw  = sum(statistik[t]["gewonnen"] for t in statistik)
     vl  = sum(statistik[t]["verloren"] for t in statistik)
     ges = gw+vl
+    if not ges:  # v61: keine leeren Berichte mehr; die Discord-Bilanz schickt der neue Live-Bot
+        tagesbericht_gesendet = de_now().date()
+        return
     gn  = round(sum(statistik[t]["gewinn"] for t in statistik),2)
     pct = round(gw/ges*100) if ges else 0
     ei  = "📈" if gn >= 0 else "📉"
@@ -5040,9 +5045,9 @@ def bot_github_backup():
                 letzter_std_backup = now_ts
                 github_backup()
             if now.hour == GITHUB_BACKUP_UHRZEIT and backup_gesendet != now.date():
-                github_backup()
+                anzahl = github_backup()
                 backup_gesendet = now.date()
-                send_telegram(f"💾 <b>Tages-Backup abgeschlossen</b>\n✅ GitHub\n🛡️ Daten sicher\n🕐 {jetzt()} Uhr")
+                if anzahl: send_telegram(f"💾 <b>Tages-Backup abgeschlossen</b>\n✅ GitHub\n🛡️ Daten sicher\n🕐 {jetzt()} Uhr")
         except Exception as e:
             print(f"  [Backup-Bot] Fehler: {e}")
         time.sleep(60)
@@ -5889,6 +5894,8 @@ def bot_telegram_befehle():
 # ============================================================
 
 BOT_START_ZEIT = time.time()
+from livebot import motor as livebot_motor
+global_livebot = {}
 
 # ============================================================
 #  v60.6 NEU: INSTAGRAM AUTO-POSTING (Tipp des Tages als Grafik)
@@ -6025,7 +6032,7 @@ def bot_web_dashboard():
                     uptime_min = round((time.time()-BOT_START_ZEIT)/60)
                     gw = sum(statistik[t]["gewonnen"] for t in statistik)
                     vl = sum(statistik[t]["verloren"] for t in statistik)
-                    data = {"status":"ok","uptime_min":uptime_min,"gewonnen":gw,"verloren":vl,
+                    data = {"status":"ok","livebot":global_livebot["m"].status if global_livebot.get("m") else "startet","uptime_min":uptime_min,"gewonnen":gw,"verloren":vl,
                             "offene_signale":len(tracker_get_offene()),
                             "api_calls_heute":_api_monitor.get("heute",0),
                             "api_limit":API_DAILY_LIMIT}
@@ -6880,14 +6887,12 @@ if __name__ == "__main__":
     print("=" * 55)
     print(f"  ⚽ BETLABLIVE {BOT_VERSION} – {BOT_VERSION_INFO}")
     print(f"  ⚽ BUILD-CHECK: Wenn du diese Zeile im Railway-Log NICHT siehst, läuft ein alter Stand!")
-    print("  Auf Basis von v60 (Rückumstellung auf livescore-api.com, Quoten deaktiviert)")
+    print("  Discord: livebot/ (ESPN) | Telegram: Befehle und VIP-Info")
     print("=" * 55 + "\n")
 
     # ── API-Key Validierung vor Start ─────────────────────
     startup_ok = True
     required_vars = {
-        "LIVESCORE_API_KEY":   API_KEY,
-        "LIVESCORE_API_SECRET":API_SECRET,
         "TELEGRAM_TOKEN":  TELEGRAM_BOT_TOKEN,
         "TELEGRAM_CHAT_ID":TELEGRAM_CHAT_ID,
     }
@@ -6955,59 +6960,11 @@ if __name__ == "__main__":
 
     # ── Bot-Definitionen
     bot_definitionen = [
-        ("Ecken-Bot",        bot_ecken),
-        ("Torwart-Bot",      bot_torwart),
-        ("Druck-Bot",        bot_druck),
-        ("Comeback-Bot",     bot_comeback),
-        ("Torflut-Bot",      bot_torflut),
-        ("Tore-Bot",         bot_tore_analyse),
-        ("PreMatch-Bot",     bot_prematch),
-        ("PreMatch-Auswertung-Bot", bot_prematch_auswertung),  # v60.2 NEU
-        ("Social-Proof-Bot", bot_social_proof),  # v60.5 NEU
+        # v61: Alle Tipps, Auswertungen und Bilanzen für Discord macht jetzt livebot/ (neu).
+        # Die alten Tipp-Bots brauchten livescore-api.com (Zugang abgelaufen) und sind aus.
         ("Telegram-Bot",     bot_telegram_befehle),
-        ("Erinnerungs-Bot",  bot_prematch_erinnerung),
         ("Backup-Bot",       bot_github_backup),
         ("Auswertung-Bot",   bot_auswertung_und_berichte),
-        ("Nachschau-Bot",    bot_nachschau),
-        # v60.2: auf Wunsch wieder reaktiviert. WICHTIG: laufen technisch wieder, finden
-        # aber praktisch nichts, solange livescore-api.com keine Über/Unter- oder
-        # Mehr-Buchmacher-Quoten liefert (siehe Kommentar bei af_get_odds() weiter oben) –
-        # beide Bots brauchen echte Linien-Quoten für ihre Berechnung.
-        ("Value-Bot",        bot_value_bet),
-        ("xG-Bot",           bot_xg),
-        ("Arbitrage-Bot",    bot_arbitrage),
-        ("EarlyGoal-Bot",    bot_early_goal),
-        ("RotkarteEcken-Bot",bot_rotkarte_ecken),
-        ("Anomalie-Bot",     bot_anomalie_erkennung),
-        # v59.16: Deaktiviert auf Wunsch – bewirbt/beobachtet Buchmacher-Quoten ohne
-        # direkten Mehrwert für den aktuellen Fokus. Funktion bleibt im Code erhalten,
-        # falls sie später wieder aktiviert werden soll.
-        # ("Sharp-Money-Bot",  bot_sharp_money),
-        ("HZ2-Tore-Bot",     bot_hz2_tore),
-        ("CornerRush-Bot",   bot_corner_rush),
-        # v60.5: Morgen-Bot komplett entfernt (auf Wunsch) – schickte nur eine reine
-        # Spiel-Liste ohne Tipps/Analyse, wirkte wie unnötiger Spam.
-        # ("Morgen-Bot",       bot_morgen_uebersicht),
-        ("Selbstlern-Bot",   bot_selbstlernend),
-        ("Wetter-Bot",       bot_wetter_tipp),
-        ("TippDesTages-Bot",  bot_tipp_des_tages),
-        # v59.16: Deaktiviert auf Wunsch – bewirbt/beobachtet Buchmacher-Quoten ohne
-        # direkten Mehrwert für den aktuellen Fokus. Funktion bleibt im Code erhalten,
-        # falls sie später wieder aktiviert werden soll.
-        # ("Odds-Tracker",      bot_odds_tracker),
-        # v59.16: Deaktiviert auf Wunsch – bewirbt/beobachtet Buchmacher-Quoten ohne
-        # direkten Mehrwert für den aktuellen Fokus. Funktion bleibt im Code erhalten,
-        # falls sie später wieder aktiviert werden soll.
-        # ("Hedge-Alarm-Bot",   bot_hedge_alarm),
-        # v59.14: Bonus-Tracker deaktiviert – bewarb Buchmacher ohne eigene Affiliate-Links,
-        # kein Nutzen für BettingLab. Funktion bleibt im Code, falls sie später mit echten
-        # Affiliate-Links wieder aktiviert werden soll.
-        # ("Bonus-Tracker",     bot_bonus_tracker),
-        # v59.16: Deaktiviert auf Wunsch – bewirbt/beobachtet Buchmacher-Quoten ohne
-        # direkten Mehrwert für den aktuellen Fokus. Funktion bleibt im Code erhalten,
-        # falls sie später wieder aktiviert werden soll.
-        # ("Quotenvergleich-Bot",bot_quotenvergleich),
-        ("Gruppen-Bot",      bot_telegram_gruppe),
     ]
 
     dashboard = threading.Thread(target=bot_web_dashboard,daemon=True,name="Dashboard")
@@ -7022,6 +6979,8 @@ if __name__ == "__main__":
         bot_startup_alarm()
     except Exception as e:
         print(f"  [Startup] Alarm: {e}")
+
+    global_livebot["m"] = livebot_motor.starte(pausiert=lambda: BOT_PAUSIERT)
 
     threads = []
     for name,target in bot_definitionen:
