@@ -90,7 +90,7 @@ def kurz(text):
     return text[0].lower() + text[1:] if text.startswith(("Über", "Unter")) else text
 
 
-def quote(t): return f"@ {t.quote:.2f}" if t.quote else f"ab {t.fair * 1.02:.2f}"
+def quote(t): return f"@ {t.quote:.2f}" if t.quote else f"(Quote ab {t.fair * 1.02:.2f})"
 
 
 def einsatz(t):
@@ -99,21 +99,21 @@ def einsatz(t):
 
 
 def _huelle(zeilen, farbe):
-    e = {"author": {"name": "BettingLab"}, "description": "\n".join(zeilen)[:4000], "color": farbe, "footer": {"text": "BettingLab · 18+"}}
+    e = {"author": {"name": "BettingLab"}, "description": "\n".join(zeilen)[:4000], "color": farbe, "footer": {"text": "18+ · Spiel mit Verantwortung"}}
     if bild.LOGO["url"]: e["author"]["icon_url"] = bild.LOGO["url"]
     return e
 
 
 def tipp(s, t, infos=()):
     live = s.phase != "vor"; titel = "LIVE FREE BET" if live else "FREE BET DES TAGES" if t.art == "tagestipp" else "FREE BET"
-    z = [f"{EMOJI['red']} **{titel}**", "", f"🎯 **{kurz(t.text)}** {quote(t)}", f"⚽ {s.heim.name} {s.stand if live else '-'} {s.gast.name}", f"🏆 {fussball.liga_land(s.kuerzel, s.liga)}"]
+    z = [f"{EMOJI['red']} **{titel}**", "", f"🎯 **{kurz(t.text)}** {quote(t)}", f"⚽ {s.heim.name} {s.stand if live else '-'} {s.gast.name}", f"🏆 {fussball.liga_land(s.kuerzel, s.liga).replace('/', ' / ')}"]
     if not live: z.append(f"⌚️ <t:{int(s.start)}:t>")
     z.append(f"{EMOJI['cash']} {einsatz(t):g}/10" + (" (Live)" if live else ""))
     return _huelle(z + [f"-# {i}" for i in list(infos)[:1]], ROT_LIVE if live else GOLD)
 
 
 def langzeit(titel, t, liga, bis):
-    return _huelle([f"{EMOJI['red']} **LANGZEIT BET**", "", f"🎯 **{titel}** {quote(t)}", f"🏆 {liga}", f"⌚️ {bis}", f"{EMOJI['cash']} {einsatz(t):g}/10"], GOLD)
+    return _huelle([f"{EMOJI['red']} **LANGZEIT BET**", "", f"🎯 **{titel}** {quote(t)}", f"🏆 {liga.replace('/', ' / ')}", f"⌚️ {bis}", f"{EMOJI['cash']} {einsatz(t):g}/10"], GOLD)
 
 
 def fertig(embed, status, paarung=""):

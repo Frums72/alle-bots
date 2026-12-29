@@ -51,7 +51,7 @@ m.werte_aus(spiel(mi=43, h=0, phase="hz1"), t0 + 180); m.werte_aus(spiel(mi=44, 
 assert not any("✅" in e[2]["description"] for e in edit)
 m.werte_aus(spiel(mi=90, h=3, phase="ende"), t0 + 4000); assert "✅✅✅✅" in edit[-1][2]["description"]; n = len(edit)
 m.werte_aus(spiel(mi=90, h=3, phase="ende"), t0 + 4100); assert len(edit) == n
-m.tafel(t0 + 4100); m.tafel(t0 + 4160); assert [p[0] for p in post].count("QUOTE") == 1 and "Gesamt" in post[-1][1]["description"]   # eine Statistik-Nachricht
+m.tafel(t0 + 4100); m.tafel(t0 + 4160); assert [p[0] for p in post].count("QUOTE") == 1 and "TREFFERQUOTE" in post[-1][1]["description"]   # eine Statistik-Nachricht
 m.tafelstand = None; m.tafel(t0 + 4200); assert edit[-1][0] == "QUOTE" and [p[0] for p in post].count("QUOTE") == 1                   # danach nur noch ändern
 m2 = neu(); post.clear(); W2 = spiel(mi=40, phase="hz1"); W2["1"].start = t0 - 3600; m2.live(W2, t0); assert not post          # hängende Spieluhr -> kein Tipp
 viele = {str(i): S(id=str(i), mi=40, phase="hz1", **druck) for i in range(30)}            # Obergrenzen
@@ -70,7 +70,7 @@ mi = datetime.datetime(2026, 12, 30, 13, tzinfo=datetime.timezone.utc).timestamp
 z.langzeit(mi); z.langzeit(mi + 4000); assert len(post) == 2 and post[0][0] == "LANGZEIT" and "LANGZEIT BET" in post[0][1]["description"], len(post)
 z.live({}, mi); z.werte_aus({}, mi + 40 * 86400); assert not edit                          # Langzeittipps verfallen nicht nach 36 Stunden
 x.update(fertig=True, meister={"1": 1, "2": 0, "3": 0}, abstieg={"1": 0, "2": 0, "3": 1}, top={"1": 1, "2": 1, "3": 0}, torjaeger={"9": 1}); z.langzeit(mi + 86400 * 150)
-assert len(edit) == 2 and all("✅" in e[2]["description"] for e in edit), edit
+assert len(edit) == 2 and all("✅" in e[2]["description"] and e[3][:4] == b"\x89PNG" for e in edit), [e[2] for e in edit]
 # Discord weg: Tipp wird nicht als gesendet gespeichert; Fehler in einem Teil stoppt nicht alles
 N.sende = lambda *a: None; m3 = neu(); m3.live(spiel(mi=40, phase="hz1"), t0); assert not m3.db.frage("SELECT * FROM tipps")
 bild.spiel = lambda *a, **k: 1 / 0; N.sende = sende; post.clear()

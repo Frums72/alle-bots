@@ -91,16 +91,16 @@ def marke(b, x, y, gr=40):
     d.text((x + g, y), "BETTING", font=f, fill=WEISS, anchor="lm"); d.text((x + g + a, y), "LAB", font=f, fill=GOLD, anchor="lm")
 
 
-def spiel(s, liga, tipp, chance, anstoss="", form=None, status=None):
+def spiel(s, liga, tipp, chance, anstoss="", form=None, status=None, quote=None):
     """Spielstand-Karte. status: None | gewonnen | verloren | storno. form: {'h': 'SUNSS', 'a': ...} vor dem Spiel."""
     b = _grund(_farbe(s.heim.farbe or hauptfarbe(s.heim.logo), (40, 90, 170)), _farbe(s.gast.farbe or hauptfarbe(s.gast.logo), (170, 50, 60))); d = ImageDraw.Draw(b)
     marke(b, W / 2, 52, 46)
     for x, m in ((225, s.heim), (W - 225, s.gast)):
         g = wappen(m.logo, 230, m.name); b.paste(g, (x - 115, 120), g)
-        t, f = _passend(d, m.name, 390, 54); d.text((x, 408), t, font=f, fill=WEISS, anchor="mm")
+        t, f = _passend(d, m.name, 370, 54); d.text((x, 408), t, font=f, fill=WEISS, anchor="mm")
     if s.phase == "vor": mitte, unter, farbe = anstoss, "ANSTOSS", GRAU
     else:
-        mitte = f"{s.heim.tore} : {s.gast.tore}"
+        mitte = "– : –" if s.phase == "abgesagt" else f"{s.heim.tore} : {s.gast.tore}"
         unter, farbe = {"ende": ("ENDSTAND", GRAU), "verl": ("NACH 90 MINUTEN", GRAU), "abgesagt": ("ABGESAGT", GRAU), "pause": ("HALBZEIT", ROT)}.get(s.phase, (f"LIVE {s.minute}'", ROT))
     d.text((W / 2, 232), mitte, font=schrift(130 if s.phase == "vor" else 175), fill=WEISS, anchor="mm")
     if farbe == ROT: _pille(d, W / 2, 352, unter, ROT, schrift(36))
@@ -120,55 +120,62 @@ def spiel(s, liga, tipp, chance, anstoss="", form=None, status=None):
         t, f = _passend(d, tipp.upper(), 660, 60); d.text((160, 577), t, font=f, fill=WEISS, anchor="lm")
         d.text((W - 76, 577), {"gewonnen": "GEWONNEN", "verloren": "VERLOREN"}.get(status, "ZURÜCK"), font=schrift(54), fill=WEISS, anchor="rm")
     else:
-        d.rounded_rectangle((40, 515, W - 40, 635), 28, fill=KARTE); t, f = _passend(d, tipp.upper(), 820, 64); d.text((80, 577), t, font=f, fill=WEISS, anchor="lm")
-        d.text((W - 80, 577), f"{chance * 100:.0f}%", font=schrift(68), fill=GOLD, anchor="rm")
+        d.rounded_rectangle((40, 515, W - 40, 635), 28, fill=KARTE); t, f = _passend(d, tipp.upper(), 660 if quote else 820, 64); d.text((80, 577), t, font=f, fill=WEISS, anchor="lm")
+        for x, w, n, c in [(W - 140, f"{chance * 100:.0f}%", "CHANCE", WEISS if quote else GOLD)] + ([(W - 320, f"{quote:.2f}", "QUOTE", GOLD)] if quote else []):
+            d.text((x, 562), w, font=schrift(62), fill=c, anchor="mm"); d.text((x, 612), n, font=schrift(28), fill=GRAU, anchor="mm")
+        if quote: d.line((W - 230, 540, W - 230, 612), fill=(58, 67, 88), width=3)
     return _png(b)
 
 
 def rangliste(titel, unter, zeilen, hervor=0, status=None):
     """Langzeit: zeilen = [(Name, Zusatz, Wappen, Chance)]; hervor = Zeile mit dem Tipp."""
-    b = _grund((40, 60, 120), (90, 60, 10)); d = ImageDraw.Draw(b)
-    t, f = _passend(d, titel.upper(), 760, 62); d.text((60, 62), t, font=f, fill=WEISS, anchor="lm"); d.text((60, 116), unter, font=schrift(32, False), fill=GRAU, anchor="lm"); marke(b, W - 175, 62, 44)
-    for i, (n, z, l, p) in enumerate(zeilen[:5]):
-        y = 155 + i * 98; an = i == hervor; rand = {"gewonnen": GRUEN, "verloren": ROT}.get(status, GOLD)
-        d.rounded_rectangle((40, y, W - 40, y + 86), 18, fill=KARTE, outline=rand if an else None, width=4)
+    zeilen = zeilen[:5]; unter = "Saison beendet" if status else unter; h = 178 + 98 * len(zeilen); b = _grund((40, 60, 120), (90, 60, 10), h); d = ImageDraw.Draw(b)
+    t, f = _passend(d, titel.upper(), 780, 62); d.text((44, 58), t, font=f, fill=WEISS, anchor="lm"); d.text((44, 114), unter, font=schrift(34, False), fill=GRAU, anchor="lm"); marke(b, W - 165, 58, 44)
+    for i, (n, z, l, p) in enumerate(zeilen):
+        y = 155 + i * 98; an = i == hervor; rand = {"gewonnen": (30, 158, 86), "verloren": (200, 40, 50), "storno": (84, 94, 114)}.get(status, GOLD); voll = an and status
+        d.rounded_rectangle((40, y, W - 40, y + 86), 20, fill=rand if voll else KARTE, outline=rand if an else None, width=4)
         g = wappen(l, 62, n); b.paste(g, (64, y + 12), g)
-        t, f = _passend(d, n, 420, 44); d.text((150, y + 43), t, font=f, fill=WEISS, anchor="lm"); d.text((580, y + 43), z, font=schrift(30, False), fill=GRAU, anchor="lm")
-        d.rounded_rectangle((760, y + 33, 1010, y + 53), 10, fill=(50, 58, 76)); 
-        if p > .02: d.rounded_rectangle((760, y + 33, 760 + max(20, 250 * p), y + 53), 10, fill=rand if an else (90, 130, 220))
-        d.text((W - 70, y + 43), f"{p * 100:.0f}%" if p >= .01 else "<1%", font=schrift(46), fill=rand if an else WEISS, anchor="rm")
+        t, f = _passend(d, n, 400, 46); d.text((150, y + 43), t, font=f, fill=WEISS, anchor="lm")
+        t, f = _passend(d, z, 210, 34); d.text((570, y + 43), t, font=f, fill=WEISS if voll else GRAU, anchor="lm")
+        if status:
+            if an: d.text((W - 70, y + 43), {"gewonnen": "GEWONNEN", "verloren": "VERLOREN"}.get(status, "ZURÜCK"), font=schrift(46), fill=WEISS, anchor="rm")
+            continue
+        d.rounded_rectangle((800, y + 33, 1010, y + 53), 10, fill=(50, 58, 76))
+        if p > .02: d.rounded_rectangle((800, y + 33, 800 + max(20, 210 * p), y + 53), 10, fill=GOLD if an else (90, 130, 220))
+        d.text((W - 70, y + 43), f"{p * 100:.0f}%" if p >= .01 else "<1%", font=schrift(50), fill=GOLD if an else WEISS, anchor="rm")
     return _png(b)
 
 
-def tafel(k, arten, verlauf, letzte):
-    """Statistik-Tafel. k: dict(quote, soll, richtig, falsch, einheiten, serie, offen); arten: [(Name, richtig, gesamt, Einheiten|None)];
+def tafel(k, zeiten, arten, verlauf, letzte):
+    """Statistik-Tafel. k: dict(quote, richtig, falsch, einheiten, offen); zeiten/arten: [(Name, richtig, gesamt, Einheiten|None)];
     verlauf: Einheiten-Summe je Tipp; letzte: Liste True/False (neuester zuletzt)."""
-    n = len(arten); zeige = len(verlauf) > 1; o = 0 if zeige else 228; h = (640 if letzte else 580) - o + 56 * n - (0 if n else 60); b = _grund((20, 70, 120), (100, 70, 10), h); d = ImageDraw.Draw(b)
-    d.text((50, 58), "TREFFERQUOTE", font=schrift(62), fill=WEISS, anchor="lm"); marke(b, W - 175, 58, 44)
-    e = k["einheiten"]; vz = lambda x: "–" if x is None else f"{x:+.2f}".replace("-", "−")
-    kopf = [("QUOTE", f"{k['quote'] * 100:.0f}%" if k["richtig"] + k["falsch"] else "–", GOLD), ("RICHTIG", str(k["richtig"]), GRUEN), ("FALSCH", str(k["falsch"]), ROT), ("EINHEITEN", vz(e), GRAU if e is None else GRUEN if e >= 0 else ROT), ("OFFEN", str(k["offen"]), WEISS)]
-    for i, (t, w, c) in enumerate(kopf):
-        x = 40 + i * 226; d.rounded_rectangle((x, 110, x + 214, 240), 18, fill=KARTE); d.text((x + 107, 162), w, font=_passend(d, w, 190, 70)[1], fill=c, anchor="mm"); d.text((x + 107, 215), t, font=schrift(26), fill=GRAU, anchor="mm")
-    v = [0] + list(verlauf)
-    if zeige:
-        d.rounded_rectangle((40, 260, W - 40, 470), 18, fill=KARTE); d.text((64, 286), "EINHEITEN", font=schrift(26), fill=GRAU, anchor="lm")
-        lo, hi = min(v), max(v); sp = (hi - lo) or 1; X = lambda i: 110 + i * (W - 230) / (len(v) - 1); Y = lambda q: 450 - (q - lo) / sp * 130
-        d.line((110, Y(0), W - 120, Y(0)), fill=(70, 80, 100), width=2); d.text((98, Y(0)), "0", font=schrift(24), fill=GRAU, anchor="rm")
-        c = GRUEN if v[-1] >= 0 else ROT; d.line([(X(i), Y(q)) for i, q in enumerate(v)], fill=c, width=5, joint="curve")
-        x, y = X(len(v) - 1), Y(v[-1]); d.ellipse((x - 8, y - 8, x + 8, y + 8), fill=c); d.text((W - 60, 286), vz(v[-1]), font=schrift(32), fill=c, anchor="rm")
-    y = 505 - o
-    for t, x, a in (("ART", 64, "lm"), ("RICHTIG", 560, "mm"), ("QUOTE", 1010, "rm"), ("EINHEITEN", W - 64, "rm")) if n else (): d.text((x, y), t, font=schrift(26), fill=GRAU, anchor=a)
-    for i, (na, g, m, u) in enumerate(arten):
-        y = 530 - o + i * 56; q = g / m if m else 0
-        if i % 2 == 0: d.rounded_rectangle((40, y, W - 40, y + 54), 12, fill=KARTE)
-        y += 27; d.text((64, y), na, font=schrift(34), fill=WEISS, anchor="lm"); d.text((560, y), f"{g}/{m}", font=schrift(34), fill=WEISS, anchor="mm")
-        d.rounded_rectangle((660, y - 8, 900, y + 8), 8, fill=(50, 58, 76))
-        if q > .03: d.rounded_rectangle((660, y - 8, 660 + max(16, 240 * q), y + 8), 8, fill=GRUEN if q >= .6 else GOLD if q >= .45 else ROT)
-        d.text((1010, y), f"{q * 100:.0f}%", font=schrift(34), fill=WEISS, anchor="rm"); d.text((W - 64, y), vz(u), font=schrift(34), fill=GRAU if u is None else GRUEN if u >= 0 else ROT, anchor="rm")
-    if not letzte: return _png(b)
-    y = h - 48; d.text((64, y), "LETZTE TIPPS", font=schrift(28), fill=GRAU, anchor="lm")
-    for i, r in enumerate(letzte[-15:]):
-        x = 270 + i * 56; d.ellipse((x - 21, y - 21, x + 21, y + 21), fill=GRUEN if r else ROT)
-        if r: d.line((x - 10, y + 1, x - 3, y + 9, x + 11, y - 8), fill=WEISS, width=5, joint="curve")
-        else: d.line((x - 9, y - 9, x + 9, y + 9), fill=WEISS, width=5); d.line((x - 9, y + 9, x + 9, y - 9), fill=WEISS, width=5)
+    vz = lambda x: "–" if x is None else f"{x:+.2f}".replace("-", "−"); farbe = lambda u: GRAU if u is None or abs(u) < .005 else GRUEN if u > 0 else ROT
+    gruppen = [(t, z) for t, z in (("ZEITRAUM", zeiten), ("TIPP-ART", arten)) if z]; linie = len(verlauf) > 1
+    h = 275 + sum(74 + 62 * len(z) for _, z in gruppen) + (235 if linie else 0) + (100 if letzte else 0); b = _grund((20, 70, 120), (100, 70, 10), h); d = ImageDraw.Draw(b)
+    d.text((44, 58), "TREFFERQUOTE", font=schrift(62), fill=WEISS, anchor="lm"); marke(b, W - 165, 58, 44)
+    e = k["einheiten"]; n = k["richtig"] + k["falsch"]
+    for i, (t, w, c) in enumerate([("QUOTE", f"{k['quote'] * 100:.0f}%" if n else "–", GOLD), ("RICHTIG", str(k["richtig"]), GRUEN), ("FALSCH", str(k["falsch"]), ROT), ("EINHEITEN", vz(e), farbe(e)), ("OFFEN", str(k["offen"]), WEISS)]):
+        x = 40 + i * 226.5; d.rounded_rectangle((x, 110, x + 214, 250), 20, fill=KARTE); d.text((x + 107, 164), w, font=_passend(d, w, 190, 76)[1], fill=c, anchor="mm"); d.text((x + 107, 222), t, font=schrift(30), fill=GRAU, anchor="mm")
+    y = 275
+    if linie:
+        d.rounded_rectangle((40, y, W - 40, y + 210), 20, fill=KARTE); d.text((64, y + 32), "VERLAUF", font=schrift(30), fill=GRAU, anchor="lm")
+        v = [0] + list(verlauf); lo, hi = min(v), max(v); sp = (hi - lo) or 1; X = lambda i: 70 + i * (W - 150) / (len(v) - 1); Y = lambda q: y + 185 - (q - lo) / sp * 115
+        d.line((70, Y(0), W - 80, Y(0)), fill=(70, 80, 100), width=2); c = farbe(v[-1]); d.line([(X(i), Y(q)) for i, q in enumerate(v)], fill=c, width=6, joint="curve")
+        a, o = X(len(v) - 1), Y(v[-1]); d.ellipse((a - 10, o - 10, a + 10, o + 10), fill=c); d.text((W - 64, y + 32), vz(v[-1]), font=schrift(36), fill=c, anchor="rm"); y += 235
+    for titel, z in gruppen:
+        for t, x, a in ((titel, 64, "lm"), ("RICHTIG", 560, "mm"), ("QUOTE", 975, "rm"), ("EINHEITEN", W - 64, "rm")): d.text((x, y + 24), t, font=schrift(30), fill=GRAU, anchor=a)
+        y += 48
+        for i, (na, g, m, u) in enumerate(z):
+            if i % 2 == 0: d.rounded_rectangle((40, y, W - 40, y + 60), 14, fill=KARTE)
+            c = y + 30; q = g / m if m else 0; d.text((64, c), na, font=schrift(38), fill=WEISS, anchor="lm"); d.text((560, c), f"{g}/{m}" if m else "–", font=schrift(38), fill=WEISS if m else GRAU, anchor="mm")
+            d.rounded_rectangle((660, c - 9, 870, c + 9), 9, fill=(50, 58, 76))
+            if q > .03: d.rounded_rectangle((660, c - 9, 660 + max(18, 210 * q), c + 9), 9, fill=GRUEN if q >= .6 else GOLD if q >= .45 else ROT)
+            d.text((975, c), f"{q * 100:.0f}%" if m else "–", font=schrift(38), fill=WEISS if m else GRAU, anchor="rm"); d.text((W - 64, c), vz(u), font=schrift(38), fill=farbe(u), anchor="rm"); y += 62
+        y += 26
+    if letzte:
+        c = y + 38; d.text((64, c), "ZULETZT", font=schrift(30), fill=GRAU, anchor="lm")
+        for i, r in enumerate(letzte[-15:]):
+            x = 215 + i * 65; d.ellipse((x - 24, c - 24, x + 24, c + 24), fill=GRUEN if r else ROT)
+            if r: d.line((x - 11, c + 1, x - 3, c + 10, x + 12, c - 9), fill=WEISS, width=6, joint="curve")
+            else: d.line((x - 10, c - 10, x + 10, c + 10), fill=WEISS, width=6); d.line((x - 10, c + 10, x + 10, c - 10), fill=WEISS, width=6)
     return _png(b)

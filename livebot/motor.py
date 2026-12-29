@@ -161,7 +161,7 @@ class Motor:
         """Bild zum Tipp; None, wenn das Zeichnen scheitert (die Nachricht kommt dann ohne Bild)."""
         try:
             form = self.w.form(s) if s.phase == "vor" else None
-            return bild.spiel(s, fussball.liga_land(s.kuerzel, s.liga).replace("/", " · "), N.kurz(t["text"]), t["chance"], uhr.de(s.start).strftime("%H:%M"), form, status)
+            return bild.spiel(s, fussball.liga_land(s.kuerzel, s.liga).replace("/", " · "), N.kurz(t["text"]), t["chance"], uhr.de(s.start).strftime("%H:%M"), form, status, t.get("quote"))
         except Exception: traceback.print_exc(); return None
 
     def eintragen(self, embed, png, **w):
@@ -174,7 +174,7 @@ class Motor:
 
     def sende(self, s, t, jetzt, infos=()):
         if self.pausiert() or R.ARTEN[t.art][1] not in N.BEREIT: return False
-        i = self.eintragen(N.tipp(s, t, infos), self.karte(s, {"text": t.text, "chance": t.chance}), spiel=s.id, art=t.art, markt=t.markt, linie=t.linie, seite=t.seite, text=N.kurz(t.text),
+        i = self.eintragen(N.tipp(s, t, infos), self.karte(s, {"text": t.text, "chance": t.chance, "quote": t.quote}), spiel=s.id, art=t.art, markt=t.markt, linie=t.linie, seite=t.seite, text=N.kurz(t.text),
                            chance=t.chance, quote=t.quote, einsatz=N.einsatz(t), zeit=jetzt, paarung=f"{s.heim.name} – {s.gast.name}", liga=s.liga, stand=s.stand, start=s.start)
         if not i: return False
         self.bildstand[i] = (s.stand, s.phase)
@@ -303,6 +303,12 @@ class Motor:
             aus.append(("lz_torjaeger", o[0], f"{s[o[0]][1]} wird Torschützenkönig", p[o[0]], [(s[i][1], f"{s[i][3]} Tore", x["logos"].get(s[i][2], ""), p[i]) for i in o], 0))
         return aus
 
+    @staticmethod
+    def lz_bild(t, status):
+        """Das Bild vom Tipp noch einmal, jetzt mit Ergebnis."""
+        try: return bild.rangliste(*json.loads(t["daten"])["bild"], status)
+        except Exception: return None
+
     def langzeit(self, jetzt):
         """Mittwochs zwei neue Langzeittipps; einmal täglich prüfen, ob eine Saison zu Ende ist."""
         d = uhr.de(jetzt); woche = "%d-%02d" % d.isocalendar()[:2]
@@ -318,10 +324,11 @@ class Motor:
             for _, k, x, (art, wer, text, p, l, h) in sorted(wahl, key=lambda w: -w[0]):
                 if n >= 2 or art in arten or k in ligen: continue
                 t = R.Tipp(art, art, 0, wer, text, p); titel = {"lz_meister": "Wer wird Meister?", "lz_top": f"Top {x['oben']}", "lz_abstieg": "Direkter Abstieg", "lz_torjaeger": "Torschützenkönig"}[art]
-                try: png = bild.rangliste(f"{fussball.LIGEN[k][0]}: {titel}", f"{fussball.liga_land(k).split('/')[-1]} · {x['anteil']:.0%} der Saison gespielt", l, h)
+                unter = f"{fussball.liga_land(k).split('/')[-1]} · {x['anteil']:.0%} der Saison gespielt"
+                try: png = bild.rangliste(f"{fussball.LIGEN[k][0]}: {titel}", unter, l, h)
                 except Exception: traceback.print_exc(); png = None
                 if self.eintragen(N.langzeit(text, t, fussball.liga_land(k), "bis Saisonende"), png, spiel=f"lz:{k}:{x['saison']}", art=art, markt=art, linie=0, seite=wer, text=text, chance=p, quote=None, einsatz=N.einsatz(t),
-                                  zeit=jetzt, paarung=fussball.LIGEN[k][0], liga=fussball.LIGEN[k][0], stand="", start=jetzt, daten=json.dumps({"titel": titel})):
+                                  zeit=jetzt, paarung=fussball.LIGEN[k][0], liga=fussball.LIGEN[k][0], stand="", start=jetzt, daten=json.dumps({"titel": titel, "bild": [f"{fussball.LIGEN[k][0]}: {titel}", unter, l, h]})):
                     n += 1; arten.add(art); ligen.add(k); print(f"[Langzeit] {text} | {p:.0%}")
             if n or not wahl: self.db.merke("lz_woche", woche)
         if d.hour >= 11 and self.db.merker("lz_tag") != d.strftime("%Y-%m-%d"):
@@ -336,7 +343,7 @@ class Motor:
                     elif not x["fertig"]: continue
                     else: status = "gewonnen" if x[{"lz_meister": "meister", "lz_top": "top", "lz_abstieg": "abstieg", "lz_torjaeger": "torjaeger"}[t["art"]]].get(t["seite"], 0) > 0 else "verloren"
                     self.db.setze(t["id"], status=status, fertig=jetzt, ergebnis="Saison beendet")
-                    N.aendere(t["kanal"], t["nachricht"], N.fertig(json.loads(t["embed"]), status))
+                    N.aendere(t["kanal"], t["nachricht"], N.fertig(json.loads(t["embed"]), status), self.lz_bild(t, status))
             self.db.merke("lz_tag", d.strftime("%Y-%m-%d"))
 
     # ── Live-Statistik ──────────────────────────────────────────────
