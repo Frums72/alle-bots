@@ -1,98 +1,109 @@
-"""Discord: Nachrichten bauen, senden, nach dem Spiel einfärben."""
-import copy, os, time
+"""Discord: Nachrichten im BetLab-Stil bauen, senden und später ändern (über den Bot, nicht über Webhooks)."""
+import json, os, re, time
 import requests
-from . import regeln as R, uhr
-from .regeln import de
+from . import espn
 
-GRUEN, ROT, GRAU = 0x2ECC71, 0xE74C3C, 0x95A5A6
-
-
-def webhook(name): return os.environ.get(f"DISCORD_WEBHOOK_{name}", "").strip()
-
-
-def balken(p): return "▰" * round(p * 10) + "▱" * (10 - round(p * 10))
+API = "https://discord.com/api/v10"
+KANAL = {"LIVE": os.environ.get("KANAL_LIVE", "1498314843088879736"), "SCHEINE": os.environ.get("KANAL_SCHEINE", "1510922301967958089"),
+         "LANGZEIT": os.environ.get("KANAL_LANGZEIT", "1531951000666243133"), "QUOTE": os.environ.get("KANAL_QUOTE", "1501245785910542459")}
+GOLD, ROT_LIVE, GRUEN, ROT, GRAU = 0xFFC83C, 0xEB343E, 0x2ECC71, 0xE74C3C, 0x95A5A6
+EMOJI = {"red": "🔴", "cash": "💰"}          # wird beim Start durch :RED: und :cash: vom Server ersetzt
+ENDE = {"gewonnen": "✅✅✅✅", "verloren": "❌❌❌❌", "storno": "↩️ Einsatz zurück"}
 
 
-def _anfrage(art, url, **k):
-    """Sendet und wartet bei 'zu viele Anfragen'. Gibt die Antwort oder None zurück; loggt nie die Adresse (geheim)."""
+def _anfrage(art, pfad, daten=None, bild=None):
+    """Gibt (Statuscode, Antwort) zurück; wartet bei 'zu viele Anfragen'. Der Bot-Schlüssel wird nie geloggt."""
+    t = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+    if not t: return 0, None
+    k = {"headers": {"Authorization": f"Bot {t}"}, "timeout": 25}
+    if bild:
+        daten = {**daten, "attachments": [{"id": 0, "filename": "betlab.png"}]}
+        k.update(data={"payload_json": json.dumps(daten)}, files={"files[0]": ("betlab.png", bild, "image/png")})
+    elif daten is not None: k["json"] = daten
+    code = 0
     for _ in range(3):
-        try:
-            r = requests.request(art, url, timeout=15, **k)
+        try: r = requests.request(art, API + pfad, **k)
         except requests.RequestException as e:
             print(f"[Discord] nicht erreichbar: {type(e).__name__}"); time.sleep(2); continue
-        if r.status_code == 429:
+        code = r.status_code
+        if code == 429:
             try: w = float(r.json().get("retry_after", 2))
             except ValueError: w = 2
             time.sleep(min(30, w + .3)); continue
-        if r.status_code >= 500: time.sleep(2); continue
-        if r.status_code >= 300: print(f"[Discord] abgelehnt: HTTP {r.status_code}"); return None
-        return r
-    return None
+        if code >= 500: time.sleep(2); continue
+        try: d = r.json() if r.content else {}
+        except ValueError: d = {}
+        if code >= 300: print(f"[Discord] {art} abgelehnt: HTTP {code}, {d.get('message', '')} (Code {d.get('code', '-')})")
+        return code, d
+    return code, None
 
 
-def sende(name, embed):
-    u = webhook(name)
-    if not u:
-        print(f"[Discord] Kanal {name} hat keine Webhook-Adresse"); return None
-    r = _anfrage("POST", u, params={"wait": "true"}, json={"embeds": [embed], "allowed_mentions": {"parse": []}})
-    return r.json() if r is not None else None
+def _paket(embed, bild):
+    if bild: embed = {**embed, "image": {"url": "attachment://betlab.png"}}
+    return {"embeds": [embed], "allowed_mentions": {"parse": []}}
 
 
-def aendere(name, nachricht_id, embed):
-    u = webhook(name)
-    return bool(u and nachricht_id and _anfrage("PATCH", f"{u.split('?')[0]}/messages/{nachricht_id}", json={"embeds": [embed]}) is not None)
+def sende(kanal, embed, bild=None):
+    c, d = _anfrage("POST", f"/channels/{KANAL[kanal]}/messages", _paket(embed, bild), bild)
+    return d if 200 <= c < 300 else None
 
 
-def reagiere(kanal, nachricht_id, zeichen):
-    t = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
-    if t and kanal and nachricht_id:
-        _anfrage("PUT", f"https://discord.com/api/v10/channels/{kanal}/messages/{nachricht_id}/reactions/{requests.utils.quote(zeichen)}/@me", headers={"Authorization": f"Bot {t}"})
+def aendere(kanal, nachricht_id, embed, bild=None):
+    """True geändert, False gelöscht/nicht mehr da, None gerade nicht möglich."""
+    if not nachricht_id: return False
+    c, _ = _anfrage("PATCH", f"/channels/{KANAL[kanal]}/messages/{nachricht_id}", _paket(embed, bild), bild)
+    return True if 200 <= c < 300 else False if c == 404 else None
 
 
-def preis(t):
-    ab = t.fair * 1.02
-    if not t.quote: return f"💶 Lohnt sich ab Quote **{de(ab, 2)}**"
-    if t.quote >= ab: return f"💶 Quote gerade **{de(t.quote, 2)}** ({t.anbieter}) · lohnt sich ab **{de(ab, 2)}** ✔️"
-    return f"⏳ Quote gerade **{de(t.quote, 2)}** ({t.anbieter}) · etwas niedrig, fair wären **{de(t.fair, 2)}**"
+def starte():
+    """Prüft die vier Kanäle und holt die Server-Emojis. Schreibt nichts in die Kanäle."""
+    server = None; gut = 0
+    for n, i in KANAL.items():
+        c, d = _anfrage("GET", f"/channels/{i}")
+        darf = c == 200 and _anfrage("POST", f"/channels/{i}/typing")[0] == 204
+        gut += darf; server = server or (d or {}).get("guild_id")
+        print(f"[Discord] Kanal {n}: " + (f"#{d.get('name')} ✅" if darf else f"❌ Bot sieht den Kanal nicht oder darf dort nicht schreiben (HTTP {c})"))
+    if server:
+        c, d = _anfrage("GET", f"/guilds/{server}/emojis")
+        for e in d if c == 200 and isinstance(d, list) else []:
+            n = (e.get("name") or "").lower()
+            if n in EMOJI and e.get("available", True) and not EMOJI[n].startswith("<"): EMOJI[n] = f"<{'a' if e.get('animated') else ''}:{e['name']}:{e['id']}>"
+        print("[Discord] Emojis: " + ", ".join(f"{k} {'✅' if v.startswith('<') else 'nicht gefunden, nehme ' + v}" for k, v in EMOJI.items()))
+    return gut
 
 
-def tipp(s, t, extra=()):
-    em, titel, farbe, _ = R.ARTEN[t.art]
-    if s.phase == "vor":
-        kopf = f"**{s.heim.name}** – **{s.gast.name}**\n{s.liga} · Anstoß <t:{int(s.start)}:t>"
-    else:
-        wann = "Halbzeit" if s.phase == "pause" else f"{s.minute}. Minute"
-        kopf = f"**{s.heim.name}  {s.stand}  {s.gast.name}**\n{s.liga} · {wann}"
-    text = (f"{kopf}\n\n🎯 **{t.text}**\n{balken(t.chance)} **{round(t.chance * 100)} %** laut Modell\n{preis(t)}\n\n"
-            + "\n".join(f"• {g}" for g in t.gruende))
-    e = {"title": f"{em} {titel}", "description": text[:4000], "color": farbe, "footer": {"text": "BettingLab · 18+ · Setz nur, was du verlieren kannst"}}
-    f = [{"name": n, "value": v[:1000], "inline": False} for n, v in extra if v]
-    if f: e["fields"] = f
-    if s.heim.logo.startswith("https://"): e["thumbnail"] = {"url": s.heim.logo}
-    return e
+# ── Texte ───────────────────────────────────────────────────────────
+def kurz(text):
+    """'Über 2,5 Tore' -> 'über 2.5 Tore'"""
+    text = re.sub(r"(\d),(\d)", r"\1.\2", text)
+    return text[0].lower() + text[1:] if text.startswith(("Über", "Unter")) else text
+
+
+def quote(t): return f"@ {t.quote:.2f}" if t.quote else f"ab {t.fair * 1.02:.2f}"
+
+
+def einsatz(t):
+    """Von 10 Einheiten: normal 0.5; 1, wenn die Quote klar über dem fairen Preis liegt."""
+    return 1.0 if t.quote and t.quote * t.chance >= 1.03 else 0.5
+
+
+def _fuss(t): return {"text": f"Chance {t.chance * 100:.0f}% · fair ab {t.fair:.2f} · 18+ Setz nur, was du verlieren kannst"}
+
+
+def tipp(s, t, infos=()):
+    live = s.phase != "vor"
+    titel = "LIVE FREE BET" if live else "FREE BET DES TAGES" if t.art == "tagestipp" else "FREE BET"
+    z = [f"{EMOJI['red']} **{titel}**", "", f"🎯 **{kurz(t.text)}** {quote(t)}", f"⚽ {s.heim.name} {s.stand if live else '-'} {s.gast.name}" + (f" ({'HZ' if s.phase == 'pause' else str(s.minute) + chr(39)})" if live else ""),
+         f"🏆 {espn.liga_land(s.kuerzel, s.liga)}"]
+    if not live: z.append(f"⌚️ <t:{int(s.start)}:t>")
+    z.append(f"{EMOJI['cash']} {einsatz(t):g}/10")
+    if infos: z += [""] + [f"-# {i}" for i in infos]
+    return {"description": "\n".join(z)[:4000], "color": ROT_LIVE if live else GOLD, "footer": _fuss(t)}
+
+
+def langzeit(titel, t, liga, bis):
+    return {"description": "\n".join([f"{EMOJI['red']} **LANGZEIT BET**", "", f"🎯 **{titel}** {quote(t)}", f"🏆 {liga}", f"⌚️ {bis}", f"{EMOJI['cash']} {einsatz(t):g}/10"]), "color": GOLD, "footer": _fuss(t)}
 
 
 def fertig(embed, status, ergebnis):
-    e = copy.deepcopy(embed)
-    zeichen, wort, farbe = {"gewonnen": ("✅", "Gewonnen", GRUEN), "verloren": ("❌", "Verloren", ROT)}.get(status, ("⚪", "Nicht gewertet", GRAU))
-    e["title"] = f"{zeichen} {wort} – {e['title']}"; e["color"] = farbe
-    e["description"] = e["description"] + f"\n\n{zeichen} **{wort}** · {ergebnis}"
-    return e, zeichen
-
-
-def bilanz(titel, zeilen, zusatz=""):
-    """Ehrliche Bilanz: getroffen neben angesagt."""
-    g = sum(z["status"] == "gewonnen" for z in zeilen); n = len(zeilen); soll = sum(z["chance"] for z in zeilen)
-    text = f"✅ **{g}** richtig · ❌ **{n - g}** falsch\n🎯 Trefferquote **{round(100 * g / n)} %** (angesagt waren {round(100 * soll / n)} %)"
-    mq = [z for z in zeilen if z["quote"]]
-    if mq:
-        e = sum(z["quote"] - 1 if z["status"] == "gewonnen" else -1 for z in mq)
-        text += f"\n💶 Tipps mit bekannter Quote: **{'+' if e >= 0 else '−'}{de(abs(e), 2)} Einheiten** ({len(mq)} Tipps, je 1 Einheit)"
-    arten = []
-    for a, (em, na, _, _) in R.ARTEN.items():
-        z = [x for x in zeilen if x["art"] == a]
-        if z: arten.append(f"{em} {na}: **{sum(x['status'] == 'gewonnen' for x in z)}/{len(z)}**")
-    e = {"title": titel, "description": text, "color": GRUEN if g >= soll else 0xF39C12, "footer": {"text": "BettingLab · 18+ · Alle Tipps werden gezählt, auch die falschen"}}
-    if arten: e["fields"] = [{"name": "Nach Art", "value": "\n".join(arten), "inline": False}]
-    if zusatz: e["description"] += "\n\n" + zusatz
-    return e
+    return {**embed, "color": {"gewonnen": GRUEN, "verloren": ROT}.get(status, GRAU), "description": f"{embed['description']}\n\n📊 {ergebnis}\n{ENDE[status]}"}

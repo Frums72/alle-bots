@@ -6,18 +6,11 @@ unsicher, über MAX ist die Quote erfahrungsgemäß zu klein, um sinnvoll zu spi
 from dataclasses import dataclass, field
 from . import modell as M
 
-ARTEN = {  # Kürzel: (Emoji, Titel, Farbe, Webhook-Variable)
-    "torwart":  ("🧤", "0:0-Alarm", 0x1ABC9C, "TORWART"),
-    "torflut":  ("🌊", "Torflut", 0xFF6B6B, "TORFLUT"),
-    "tore":     ("⚽", "Tore 2. Halbzeit", 0x3498DB, "TORE"),
-    "comeback": ("🔄", "Comeback", 0xE67E22, "COMEBACK"),
-    "druck":    ("🔥", "Druckphase", 0xE74C3C, "DRUCK"),
-    "ecken":    ("📐", "Ecken", 0xF4A300, "ECKEN"),
-    "karten":   ("🟨", "Karten", 0xF1C40F, "KARTEN"),
-    "rotkarte": ("🟥", "Überzahl", 0xC0392B, "ROTKARTE"),
-    "hz1tore":  ("⏱️", "Tor in Halbzeit 1", 0x27AE60, "HZ1TORE"),
-    "vztore":   ("🏆", "Vor dem Spiel", 0x8E44AD, "VZTORE"),
-    "tagestipp": ("⭐", "Tipp des Tages", 0xFFD700, "TAGESTIPP"),
+ARTEN = {  # Kürzel: (Name in der Statistik, Kanal)
+    "torwart":  ("0:0-Alarm", "LIVE"), "torflut": ("Torflut", "LIVE"), "tore": ("Tore 2. Halbzeit", "LIVE"), "comeback": ("Comeback", "LIVE"),
+    "druck":    ("Druckphase", "LIVE"), "ecken": ("Ecken", "LIVE"), "karten": ("Karten", "LIVE"), "rotkarte": ("Überzahl", "LIVE"), "hz1tore": ("Tor in Halbzeit 1", "LIVE"),
+    "vztore":   ("Vor dem Spiel", "SCHEINE"), "tagestipp": ("Tipp des Tages", "SCHEINE"),
+    "lz_meister": ("Langzeit", "LANGZEIT"), "lz_top": ("Langzeit", "LANGZEIT"), "lz_abstieg": ("Langzeit", "LANGZEIT"), "lz_torjaeger": ("Langzeit", "LANGZEIT"),
 }
 MAX = 0.84
 

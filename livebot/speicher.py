@@ -8,7 +8,7 @@ class Speicher:
             os.makedirs(ordner, exist_ok=True); pfad = os.path.join(ordner, "livebot.db")
         self.l = threading.RLock(); self.d = sqlite3.connect(pfad, check_same_thread=False); self.d.row_factory = sqlite3.Row
         self.d.execute("""CREATE TABLE IF NOT EXISTS tipps(id INTEGER PRIMARY KEY, spiel TEXT, art TEXT, markt TEXT, linie REAL, seite TEXT, text TEXT,
-            chance REAL, quote REAL, zeit REAL, paarung TEXT, liga TEXT, stand TEXT, start REAL, webhook TEXT, nachricht TEXT, kanal TEXT, embed TEXT,
+            chance REAL, quote REAL, zeit REAL, paarung TEXT, liga TEXT, stand TEXT, start REAL, nachricht TEXT, kanal TEXT, embed TEXT, einsatz REAL DEFAULT 0.5, daten TEXT,
             status TEXT DEFAULT 'offen', fertig REAL, ergebnis TEXT, UNIQUE(spiel, art))""")
         self.d.execute("CREATE TABLE IF NOT EXISTS merker(k TEXT PRIMARY KEY, v TEXT)"); self.d.commit()
 

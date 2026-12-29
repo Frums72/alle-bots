@@ -51,4 +51,4 @@ for k, v in sorted(erg.items()):
     v = [x for x in v if x[1] in (True, False)]
     if v:
         q = [(x[2] - 1 if x[1] else -1) for x in v if x[2]]
-        print(f"{R.ARTEN[k][1]:20} Tipps {len(v):5}  angesagt {sum(x[0] for x in v)/len(v):.1%}  getroffen {sum(x[1] for x in v)/len(v):.1%}" + (f"  Ertrag je Einsatz {sum(q)/len(q):+.1%} ({len(q)})" if q else ""))
+        print(f"{R.ARTEN[k][0]:20} Tipps {len(v):5}  angesagt {sum(x[0] for x in v)/len(v):.1%}  getroffen {sum(x[1] for x in v)/len(v):.1%}" + (f"  Ertrag je Einsatz {sum(q)/len(q):+.1%} ({len(q)})" if q else ""))

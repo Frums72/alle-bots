@@ -28,6 +28,17 @@ _s = requests.Session()
 _s.headers["User-Agent"] = "python-requests"
 
 
+LAND = {"eng": "England", "ger": "Deutschland", "esp": "Spanien", "ita": "Italien", "fra": "Frankreich", "ned": "Niederlande", "por": "Portugal", "bel": "Belgien",
+        "sco": "Schottland", "tur": "Türkei", "aut": "Österreich", "den": "Dänemark", "swe": "Schweden", "nor": "Norwegen", "gre": "Griechenland", "usa": "USA", "bra": "Brasilien",
+        "arg": "Argentinien", "mex": "Mexiko", "uefa": "Europa", "ksa": "Saudi-Arabien", "jpn": "Japan", "aus": "Australien", "sui": "Schweiz"}
+
+
+def liga_land(kuerzel, sonst=""):
+    """'Bundesliga/Deutschland'"""
+    land = LAND.get(kuerzel.split(".")[0], "")
+    return (LIGEN[kuerzel][0] + (f"/{land}" if land else "")) if kuerzel in LIGEN else sonst
+
+
 class EspnFehler(Exception):
     pass
 
@@ -62,6 +73,7 @@ class Team:
     gelb: int = 0
     rot: int = 0
     form: str = ""
+    farbe: str = ""
     torjaeger: tuple = ()      # (Spieler-ID, Name, Tore)
 
 
@@ -176,7 +188,7 @@ def lies_spiel(e, kuerzel="", ligen_namen=None):
         T[t["homeAway"]] = Team(str(t["team"].get("id", "")), t["team"].get("displayName", "?"), t["team"].get("logo", ""),
                                 int(_zahl(t.get("score"))), int(w.get("totalShots", 0)), int(w.get("shotsOnTarget", 0)),
                                 int(w.get("wonCorners", 0)), int(w.get("foulsCommitted", 0)), w.get("possessionPct", 0.0),
-                                form=t.get("form") or "", torjaeger=tj)
+                                form=t.get("form") or "", farbe=t["team"].get("color") or "", torjaeger=tj)
     h, a = T["home"], T["away"]
     s = Spiel(str(e["id"]), liga_id, name, zeit(e["date"]), _phase(e["status"]), int(_zahl(e["status"].get("clock")) // 60),
               h, a, _quoten((c.get("odds") or [None])[0]), runde=(e.get("season") or {}).get("slug", ""),
