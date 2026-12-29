@@ -84,7 +84,7 @@ from datetime import datetime, timezone, timedelta
 #  tatsächlich läuft, statt zu raten ob ein Deploy wirklich durchgekommen ist.
 # ============================================================
 BOT_VERSION      = "v61.0"
-BOT_VERSION_INFO = "Neuer Discord-Live-Bot (API-Football, geprüftes Modell)"
+BOT_VERSION_INFO = "Neuer Discord-Live-Bot (BSD, geprüftes Modell)"
 
 # ============================================================
 #  KONFIGURATION
@@ -6886,7 +6886,7 @@ if __name__ == "__main__":
     print("=" * 55)
     print(f"  ⚽ BETLABLIVE {BOT_VERSION} – {BOT_VERSION_INFO}")
     print(f"  ⚽ BUILD-CHECK: Wenn du diese Zeile im Railway-Log NICHT siehst, läuft ein alter Stand!")
-    print("  Discord: livebot/ (API-Football) | Telegram: Befehle und VIP-Info")
+    print("  Discord: livebot/ (BSD) | Telegram: Befehle und VIP-Info")
     print("=" * 55 + "\n")
 
     # ── API-Key Validierung vor Start ─────────────────────

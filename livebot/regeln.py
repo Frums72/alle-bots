@@ -26,7 +26,6 @@ class Tipp:
     gruende: list = field(default_factory=list)
     quote: float = None
     anbieter: str = ""
-    p_fuer: object = None      # Ecken/Karten: Funktion (Richtung, Linie) -> Chance
 
     @property
     def fair(self): return 1 / self.chance
@@ -77,7 +76,7 @@ def live(s, erw, ek):
     if s.summe == 0 and 25 <= mi <= 70:
         r = beste_linie(ueber, .5, .70)
         if r and h.aufs_tor + a.aufs_tor >= 3:
-            aus.append(Tipp("torwart", "ueber", r[0], "", f"Über {de(r[0])} Tore" if r[0] > 1 else "Es fällt noch ein Tor (Über 0,5)", r[1], [_schuesse(s), noch, vorher]))
+            aus.append(Tipp("torwart", "ueber", r[0], "", f"Über {de(r[0])} Tore", r[1], [_schuesse(s), noch, vorher]))
     if s.summe >= 3 and 20 <= mi <= 72:
         r = beste_linie(ueber, s.summe + .5, .66)
         if r: aus.append(Tipp("torflut", "ueber", r[0], "", f"Über {de(r[0])} Tore", r[1], [f"Schon {s.summe} Tore gefallen", _schuesse(s), noch]))
@@ -117,10 +116,9 @@ def live(s, erw, ek):
             tempo = bisher / (max(1, erwart * mi / 90))
             # nur tippen, wenn das Spiel vom Üblichen abweicht - sonst ist es ein Allerwelts-Tipp
             if (r == "ueber" and tempo < 1.25) or (r == "unter" and tempo > .8): continue
-            pf = lambda ri, li, mu=mu, b=bisher, art=art: (lambda x: x if ri == "ueber" else 1 - x)(M.p_mehr_als_breit(mu, li - b, art)) if li > b else 0
             aus.append(Tipp(art, f"{art}_{r}", l, "", f"{'Über' if r == 'ueber' else 'Unter'} {de(l)} {wort}", p,
                             [f"Bisher {bisher} {wort} ({(h.ecken if art == 'ecken' else h.gelb + h.rot)}:{(a.ecken if art == 'ecken' else a.gelb + a.rot)}), üblich wären im ganzen Spiel {de(erwart)}",
-                             f"Modell erwartet noch {de(mu)}"] + ([_schuesse(s)] if art == "ecken" else [f"Fouls {h.fouls}:{a.fouls}"]), p_fuer=pf))
+                             f"Modell erwartet noch {de(mu)}"] + ([_schuesse(s)] if art == "ecken" else [f"Fouls {h.fouls}:{a.fouls}"])))
     return [_quote(s, t) for t in aus if t.chance <= MAX]
 
 
@@ -144,19 +142,6 @@ def ohne_quote(tipps):
     aus = [t for t in tipps if t.markt != "unter" and t.chance >= .64]
     for t in aus: t.chance -= .03
     return aus
-
-
-def mit_live_quote(t, q):
-    """Setzt die echte Live-Quote. Ecken/Karten: nimmt die Linie, die der Anbieter wirklich hat. None = nicht wettbar oder zu niedrig."""
-    if t.p_fuer:
-        art, ri = t.markt.rsplit("_", 1); wahl = [(l, w, t.p_fuer(ri, l)) for (m, l, _), w in q.items() if m == t.markt]
-        wahl = [x for x in wahl if .60 <= x[2] <= MAX and x[1] * x[2] >= .93 and x[1] >= 1.20]
-        if not wahl: return None
-        t.linie, t.quote, t.chance = max(wahl, key=lambda x: x[1] * x[2])
-        t.text = f"{'Über' if ri == 'ueber' else 'Unter'} {de(t.linie)} {'Ecken' if art == 'ecken' else 'Karten'}"
-        return t
-    t.quote = q.get((t.markt, t.linie, t.seite))
-    return t if t.quote and preis_ok(t) else None
 
 
 def preis_ok(t):

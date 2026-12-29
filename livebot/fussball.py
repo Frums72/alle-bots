@@ -69,6 +69,7 @@ class Spiel:
     notiz: str = ""
     kuerzel: str = ""
     geholt: float = 0.0        # wann die Daten abgefragt wurden
+    alter: float = 0.0         # Sekunden seit der letzten Aktualisierung beim Anbieter
     voll: bool = False         # mit Statistik und Ereignissen abgefragt
     nach90: tuple = None       # Stand nach 90 Minuten, wenn verlängert wurde
 

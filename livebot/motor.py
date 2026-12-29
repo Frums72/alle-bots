@@ -1,11 +1,11 @@
 """Hauptschleife: Spiele beobachten, Tipps senden, Ergebnisse eintragen.
 
-Der kostenlose Tarif erlaubt 100 Abfragen am Tag. Deshalb: Tagesplan einmal holen, Live-Stände
-so oft wie das Budget es erlaubt (dichter, wenn viele wichtige Spiele laufen), und nur bei den
-interessantesten Spielen Statistik und Live-Quote dazuholen."""
+Jede Minute eine Live-Liste, dazu Statistiken der interessantesten Spiele. Quoten werden kurz vor
+Anpfiff geholt. Fällt die Hauptquelle aus, laufen Scheine und Langzeit über football-data.org weiter.
+"""
 import copy, json, os, threading, time, traceback
 from . import bild, fdorg, fussball, langzeit as L, nachricht as N, regeln as R, statistik, uhr
-from .api import Api
+from .bsd import Bsd
 from .speicher import Speicher
 from .wissen import Wissen
 
@@ -18,31 +18,31 @@ SPERRE_NACH_TIPP = 8 * 60          # so lange kein zweiter Tipp zum selben Spiel
 TOP = {"ger.1", "eng.1", "esp.1", "ita.1", "fra.1", "uefa.champions", "ger.dfb_pokal"}
 GUT = {"uefa.europa", "uefa.europa.conf", "ger.2", "ned.1", "por.1", "tur.1", "eng.2"}
 RANG = lambda k: 1.0 if k in TOP else .5 if k in GUT else .2
-QUOTEN_TAG = 14                    # so viele Spiele am Tag werden vor Anpfiff mit Quote geprüft
+SPAR = 1000                        # ab so wenig Restabfragen wird seltener geschaut
 AUSSCHLUSS = ("friendly", "u17", "u18", "u19", "u20", "u21", "u23", "women's friendly")
 
 
 class Motor:
     def __init__(self, speicher=None, wissen=None, pausiert=lambda: False, api=None):
         self.pausiert = pausiert
-        self.db = speicher or Speicher(); self.w = wissen or Wissen(); self.api = api or Api(self.db)
+        self.db = speicher or Speicher(); self.w = wissen or Wissen(); self.api = api or Bsd()
         self.plan = {}; self.plan_zeit = 0; self.plan_tag = None; self.ersatz = False      # Spiele von heute; ersatz: nur football-data.org
-        self.voll = {}; self.live_zeit = 0; self.geprueft = {}; self.nachschau = {}; self.verletzt = {}
+        self.voll = {}; self.live_zeit = 0; self.geprueft = {}; self.nachschau = {}
         self.gewonnen_seit = {}; self.letzter_lauf = 0; self.status = "startet"; self.vorher_geprueft = {}; self.bildstand = {}; self.tafelstand = None; self.lz_check = 0
 
     # ── Daten ───────────────────────────────────────────────────────
     def tagesplan(self, jetzt):
-        """Alle Spiele von heute in bekannten Ligen; morgens und dann alle 6 Stunden frisch."""
+        """Alle Spiele von heute in bekannten Ligen, alle 30 Minuten frisch."""
         d = uhr.de(jetzt); tag = d.strftime("%Y-%m-%d")
-        if self.plan_tag == tag and jetzt - self.plan_zeit < (1800 if self.ersatz else 6 * 3600): return
-        if d.hour < 9 or jetzt - self.nachschau.get("plan", 0) < 900: return
+        if self.plan_tag == tag and jetzt - self.plan_zeit < (600 if self.ersatz else 1800): return
+        if d.hour < 9 or jetzt - self.nachschau.get("plan", 0) < 600: return
         self.nachschau["plan"] = jetzt
         try: neu = {s.id: s for s in self.api.tag(tag) if not any(a in (s.liga + " " + s.runde).lower() for a in AUSSCHLUSS)}; ersatz = False
         except fussball.DatenFehler as e: print(f"[Plan] {e} -> nur Scheine über football-data.org"); neu = self.ersatzplan(tag); ersatz = True
         if ersatz != self.ersatz: self.ersatz = ersatz; self.vorher_geprueft = {}
         if self.plan_tag != tag: self.voll = {}; self.geprueft = {}; self.vorher_geprueft = {}
         self.plan, self.plan_tag, self.plan_zeit = neu, tag, jetzt
-        print(f"[Plan] {len(neu)} Spiele heute, noch {self.api.rest} Abfragen frei")
+        print(f"[Plan] {len(neu)} Spiele heute" + ("" if ersatz else f", noch {self.api.rest} Abfragen frei"))
 
     def ersatzplan(self, tag):
         """Spiele von heute aus dem Saisonplan der großen Ligen; eigene Nummern mit 'fd:' davor."""
@@ -61,98 +61,53 @@ class Motor:
             for s in fdorg.saison(k)[1]:
                 if "fd:" + s.id in ids: s.id = "fd:" + s.id; s.liga = fussball.LIGEN[k][0]; self.plan[s.id] = s
 
-    def frei(self):
-        """Abfragen, die noch für neue Tipps da sind; für die Auswertung offener Tipps bleibt immer etwas übrig."""
-        offen = self.db.frage("SELECT COUNT(DISTINCT spiel) n FROM tipps WHERE status='offen' AND art NOT LIKE 'lz_%' AND spiel NOT LIKE 'fd:%'")[0]["n"]
-        return self.api.rest - offen - 3
-
-    def takt(self, jetzt):
-        """Sekunden bis zur nächsten Live-Abfrage; None, wenn gerade nichts Passendes läuft."""
-        def gewicht(z):
-            r = [RANG(s.kuerzel) for s in self.plan.values() if s.phase not in ("ende", "abgesagt") and 12 * 60 <= z - s.start <= 88 * 60]
-            return .4 + min(3, sum(r)) if r else 0
-        jetzt_g = gewicht(jetzt)
-        if not jetzt_g: return None
-        summe = sum(gewicht(jetzt + i * 300) * 300 for i in range(0, 12 * 15))
-        # Pro Runde rund 3,5 Abfragen: Live-Liste, dazu Statistik und Quote für ein bis zwei Spiele
-        runden = max(1, (self.frei() - self.vorher_bedarf(jetzt)) / 3.5)
-        return min(1800, max(240, summe / runden / jetzt_g))
-
-    def vorher_bedarf(self, jetzt):
-        heute = (self.db.merker("quoten_zahl") or {}).get(uhr.de(jetzt).strftime("%Y-%m-%d"), 0)
-        return min(max(0, QUOTEN_TAG - heute), sum(s.start > jetzt + 1200 for s in self.plan.values()))
-
-    def quoten(self, s, jetzt, alter, zaehlt=True):
-        """Quoten vor Anpfiff an das Spiel hängen; gemerkt, damit jede Abfrage nur einmal zählt."""
-        if s.id.startswith("fd:"): s.quoten = {}; return True
+    def quoten(self, s, jetzt, alter):
+        """Quoten an das Spiel hängen. Nach Anpfiff nur noch die vorher gemerkten."""
+        if s.id.startswith("fd:"): s.quoten = {}; return
         m = self.db.merker("quoten") or {}; x = m.get(s.id)
-        if not x or jetzt - x[0] > alter:
-            if zaehlt:
-                tag = uhr.de(jetzt).strftime("%Y-%m-%d"); n = (self.db.merker("quoten_zahl") or {}).get(tag, 0)
-                if n >= QUOTEN_TAG or self.frei() <= 0: return False
-                self.db.merke("quoten_zahl", {tag: n + 1})
-            x = [jetzt, self.api.quoten(s.id)]
-            m = {k: v for k, v in m.items() if jetzt - v[0] < 36 * 3600}; m[s.id] = x; self.db.merke("quoten", m)
-        s.quoten = x[1]; return True
+        if s.start > jetzt + 30 and (not x or jetzt - x[0] > alter):
+            try: x = [jetzt, self.api.quoten(s.id)]
+            except fussball.DatenFehler as e: print(f"[Quoten] {e}"); x = x or [0, {}]
+            else: m = {k: v for k, v in m.items() if jetzt - v[0] < 36 * 3600}; m[s.id] = x; self.db.merke("quoten", m)
+        s.quoten = x[1] if x else {}
 
-    def ausfaelle(self, jetzt):
-        """Verletzte und Gesperrte des Tages (eine Abfrage am Tag)."""
-        if self.ersatz: return {}
-        tag = uhr.de(jetzt).strftime("%Y-%m-%d")
-        if tag not in self.verletzt:
-            self.verletzt = {tag: {}}
-            try: self.verletzt[tag] = self.api.verletzte(tag)
-            except fussball.DatenFehler as e: print(f"[Vorher] {e}")
-        return self.verletzt[tag]
+    def vorquoten(self, jetzt):
+        """In der letzten Stunde vor Anpfiff die Quoten jedes Spiels sichern: Grundlage für die Live-Rechnung."""
+        if self.ersatz: return
+        m = self.db.merker("quoten") or {}
+        for s in sorted((s for s in self.plan.values() if s.phase == "vor" and 60 < s.start - jetzt < 65 * 60 and m.get(s.id, [0])[0] < s.start - 70 * 60), key=lambda s: s.start)[:12]: self.quoten(s, jetzt, 0)
 
     def haengt(self, s, jetzt):
-        """Läuft die Spieluhr der wirklichen Zeit weit hinterher? Dann sind die Daten alt."""
+        """Läuft die Spieluhr der wirklichen Zeit weit hinterher oder kam lange nichts Neues? Dann sind die Daten alt."""
+        if s.alter > 240: return True
         if s.phase == "pause": return False
         return s.minute + (0 if s.phase == "hz1" else 15) < (jetzt - s.start) / 60 - (12 if s.phase == "hz1" else 20)
 
     def beobachte(self, jetzt):
-        """Live-Liste holen und die ein bis zwei interessantesten Spiele genau ansehen."""
-        if self.ersatz: return
-        t = self.takt(jetzt)
-        if t is None or jetzt - self.live_zeit < t or self.frei() < 1: return
-        self.live_zeit = jetzt; da = {s.id: s for s in self.api.live()}
-        for i, s in da.items():
-            if i in self.plan: self.plan[i] = s
+        """Live-Liste holen und bis zu zehn der interessantesten Spiele genau ansehen."""
+        if self.ersatz or not any(-300 < jetzt - s.start < 170 * 60 and s.phase not in ("ende", "abgesagt") for s in self.plan.values()): return
+        spar = self.api.rest < SPAR
+        if jetzt - self.live_zeit < (240 if spar else 50): return
+        self.live_zeit = jetzt; da = {s.id: s for s in self.api.live() if s.id in self.plan}
+        self.plan.update(da)
         if self.pausiert() or "LIVE" not in N.BEREIT: return
         tipps = self.db.frage("SELECT spiel, zeit FROM tipps WHERE zeit>? AND art NOT IN ('vztore','tagestipp') AND art NOT LIKE 'lz_%'", jetzt - 6 * 3600)
         if sum(jetzt - x["zeit"] < 3600 for x in tipps) >= MAX_STUNDE: return
-        def wert(s):
-            rot = any(0 <= s.minute * 60 - x <= 15 * 60 for x, _ in s.rote)
-            return RANG(s.kuerzel) + (1 if rot else 0) + (.3 if s.summe == 0 and s.minute >= 25 or s.summe >= 3 else 0) + (.2 if abs(s.heim.tore - s.gast.tore) == 1 else 0) - .4 * self.geprueft.get(s.id, (0, 0))[1]
-        kand = [s for s in da.values() if s.id in self.plan and s.laeuft and 10 <= s.minute <= 72 and not self.haengt(s, jetzt) and jetzt - self.geprueft.get(s.id, (0, 0))[0] > 900
-                and sum(x["spiel"] == s.id for x in tipps) < MAX_SPIEL]
+        def wert(s): return RANG(s.kuerzel) + min(1, (jetzt - self.geprueft.get(s.id, 0)) / 900) + (.3 if s.summe == 0 and s.minute >= 25 or s.summe >= 3 else 0) + (.2 if abs(s.heim.tore - s.gast.tore) == 1 else 0)
+        kand = [s for s in da.values() if s.laeuft and 10 <= s.minute <= 78 and not self.haengt(s, jetzt) and jetzt - self.geprueft.get(s.id, 0) > 170 and sum(x["spiel"] == s.id for x in tipps) < MAX_SPIEL]
         self.voll = {}
-        for s in sorted(kand, key=wert, reverse=True)[:2 if self.frei() > 15 else 1]:
-            if self.frei() < 3: break
-            self.geprueft[s.id] = (jetzt, self.geprueft.get(s.id, (0, 0))[1] + 1)
-            v = self.api.einzel(s.id)
-            if not v: continue
-            self.plan[s.id] = v
-            if not v.hat_stats: continue
-            self.quoten(v, jetzt, 36 * 3600, zaehlt=False); self.voll[s.id] = v
+        for s in sorted(kand, key=wert, reverse=True)[:3 if spar else 10]:
+            self.geprueft[s.id] = jetzt; self.api.statistik(s)
+            if s.hat_stats: self.quoten(s, jetzt, 0); self.voll[s.id] = s
         self.live(self.voll, jetzt)
 
     def ergebnisse(self, jetzt):
-        """Endstände für offene Tipps holen: mehrere Tortipps mit einer Abfrage, Ecken/Karten/Halbzeit einzeln."""
-        offen = [t for t in self.db.frage("SELECT * FROM tipps WHERE status='offen' AND art NOT LIKE 'lz_%' AND spiel NOT LIKE 'fd:%'") if jetzt - t["start"] > 112 * 60]
-        offen = [t for t in offen if jetzt - self.nachschau.get(t["spiel"], 0) > (600 if jetzt - t["start"] < 4 * 3600 else 3 * 3600)]
-        if not offen or self.api.rest < 1: return
-        einfach = {}
-        for t in offen:
-            if t["markt"] in ("ueber", "unter", "team", "beide", "sieg"): einfach.setdefault(uhr.de(t["start"]).strftime("%Y-%m-%d"), set()).add(t["spiel"])
-        einzeln = {t["spiel"] for t in offen}
-        for tag, ids in einfach.items():
-            if len(ids) < 3: continue
-            for i in ids: self.nachschau[i] = jetzt
-            for s in self.api.tag(tag):
-                if s.id in ids: self.plan[s.id] = s
-            einzeln -= ids - {t["spiel"] for t in offen if t["markt"] not in ("ueber", "unter", "team", "beide", "sieg")}
-        for i in list(einzeln)[:4]:
+        """Endstände für offene Tipps holen, die nicht schon über die Live-Liste kamen (Ecken und Karten immer einzeln)."""
+        offen = {t["spiel"] for t in self.db.frage("SELECT * FROM tipps WHERE status='offen' AND art NOT LIKE 'lz_%' AND spiel NOT LIKE 'fd:%'")
+                 if jetzt - t["start"] > 105 * 60 and jetzt - self.nachschau.get(t["spiel"], 0) > (300 if jetzt - t["start"] < 4 * 3600 else 3600)}
+        for i in list(offen)[:8]:
+            s = self.plan.get(i)
+            if s and s.laeuft and jetzt - s.geholt < 300: continue
             self.nachschau[i] = jetzt; s = self.api.einzel(i)
             if s: self.plan[i] = s
 
@@ -199,20 +154,17 @@ class Motor:
                 wert = t.chance + (.15 if s.kuerzel in TOP else 0) \
                     + (.15 if t.art in ("rotkarte", "comeback", "druck", "torflut", "torwart") else 0) + (.1 if t.quote and t.quote * t.chance > 1 else 0)
                 wahl.append((wert, s, t))
-        gesendet = set(); lq = {}
+        gesendet = set()
         for _, s, t in sorted(wahl, key=lambda x: -x[0]):
             if stunde >= MAX_STUNDE or len(gesendet) >= 2: break
             if s.id in gesendet or sum(x["art"] == t.art and x["zeit"] >= heute for x in tipps) >= MAX_ART_TAG: continue
-            if s.id not in lq:
-                if self.api.rest < 1: break
-                lq[s.id] = self.api.live_quoten(s.id, s.stand)
-            t = R.mit_live_quote(t, lq[s.id])          # ohne echte, brauchbare Quote kein Live-Tipp
-            if t and self.sende(s, t, jetzt):
+            if self.sende(s, t, jetzt):
                 gesendet.add(s.id); stunde += 1; tipps.append({"spiel": s.id, "art": t.art, "zeit": jetzt})
 
     def hintergrund(self, s, jetzt):
         """Zusatzzeilen vor dem Spiel, wichtigste zuerst (die Nachricht zeigt nur die erste)."""
-        weg = self.ausfaelle(jetzt).get(s.id, {})
+        try: weg = {} if s.id.startswith("fd:") else self.api.ausfaelle(s)
+        except fussball.DatenFehler as e: print(f"[Vorher] {e}"); weg = {}
         aus = [f"⚠️ {x}" for x in self.w.torjaeger_fehlt(s, weg)]
         n = [f"{t.name} {len(weg[t.id])}" for t in (s.heim, s.gast) if weg.get(t.id)]
         if n: aus.append("🏥 Ausfälle: " + ", ".join(n))
@@ -228,7 +180,7 @@ class Motor:
             if sum(abs(t["start"] - s.start) < 1800 for t in heute) >= 2: continue      # höchstens 2 zur selben Anstoßzeit
             z = self.w.zuordnen(s)      # dasselbe Spiel kann unter zwei Nummern laufen
             if self.db.frage("SELECT id FROM tipps WHERE spiel IN (?,?) AND art IN ('vztore','tagestipp')", s.id, "fd:" + z.id if z else s.id): continue
-            if not self.quoten(s, jetzt, 3 * 3600): return
+            self.quoten(s, jetzt, 1800)
             self.vorher_geprueft[s.id] = jetzt
             w = [t for t in R.vorher(s, self.w.erwartung(s)) if t.chance >= .61 and R.preis_ok(t)]
             if not s.quoten: w = R.ohne_quote(w)
@@ -238,9 +190,10 @@ class Motor:
         d = uhr.de(jetzt); tag = d.strftime("%Y-%m-%d")
         if not 10 <= d.hour < 13 or self.db.merker("tagestipp") == tag or self.pausiert() or "SCHEINE" not in N.BEREIT or self.plan_tag != tag: return
         wahl = []; kand = [s for s in alle.values() if s.phase == "vor" and s.start - jetzt > 3600]
-        for s in sorted(kand, key=lambda s: (-RANG(s.kuerzel), s.start))[:6]:
+        for s in sorted(kand, key=lambda s: (-RANG(s.kuerzel), s.start))[:12]:
             if self.ersatz: wahl += [(t.chance, s, t) for t in R.ohne_quote(R.vorher(s, self.w.erwartung(s)))]; continue
-            if not self.quoten(s, jetzt, 3 * 3600) or not self.w.markt(s): continue
+            self.quoten(s, jetzt, 3 * 3600)
+            if not self.w.markt(s): continue
             for t in R.vorher(s, self.w.erwartung(s)):
                 if t.quote and t.quote >= 1.40 and R.preis_ok(t): wahl.append((t.chance * t.quote + .3 * t.chance, s, t))
         if not wahl: self.db.merke("tagestipp", tag); print("[Tagestipp] heute kein passendes Spiel"); return
@@ -251,8 +204,8 @@ class Motor:
     def werte_aus(self, alle, jetzt):
         for t in self.db.frage("SELECT * FROM tipps WHERE status='offen' AND art NOT LIKE 'lz_%'"):
             s = alle.get(t["spiel"])
-            # Ecken, Karten und Halbzeit-Tore nur mit vollständigen Daten abrechnen
-            if s and s.phase == "ende" and not s.voll and t["markt"] not in ("ueber", "unter", "team", "beide", "sieg"): s = None
+            # Ecken und Karten nur mit vollständigen Daten abrechnen
+            if s and s.phase == "ende" and not s.voll and t["markt"].startswith(("ecken", "karten")): s = None
             r = R.auswerten(t["markt"], t["linie"], t["seite"], s) if s else None
             if s is None or r is None:
                 self.gewonnen_seit.pop(t["id"], None)
@@ -372,7 +325,7 @@ class Motor:
     # ── Schleife ────────────────────────────────────────────────────
     def runde(self, jetzt=None):
         jetzt = jetzt or time.time(); self.status = ""
-        for f in (self.tagesplan, self.ergebnisse, self.ergebnisse_fd, self.stil, self.beobachte, lambda j: self.werte_aus(self.plan, j), lambda j: self.vorher(self.plan, j), lambda j: self.tagestipp(self.plan, j), self.langzeit, self.tafel):
+        for f in (self.tagesplan, self.vorquoten, self.ergebnisse, self.ergebnisse_fd, self.stil, self.beobachte, lambda j: self.werte_aus(self.plan, j), lambda j: self.vorher(self.plan, j), lambda j: self.tagestipp(self.plan, j), self.langzeit, self.tafel):
             try: f(jetzt)
             except fussball.DatenFehler as e: self.status = f"Fehler: {e}"; print(f"[Live-Bot] {e}")
             except Exception: traceback.print_exc()      # ein Fehler in einem Teil stoppt die anderen nicht
@@ -381,10 +334,6 @@ class Motor:
         return n
 
     def laufe(self):
-        try:      # öffentliche Adresse ohne Schlüssel: kommt dieser Server bei der neuen Quelle durch?
-            import requests
-            r = requests.get("https://sports.bzzoiro.com/api/v2/coverage/", timeout=15); print(f"[BSD] Testabruf: HTTP {r.status_code}, {len(r.content)} Bytes, JSON: {'ja' if r.text[:1] == '{' else 'nein'}")
-        except Exception as e: print(f"[BSD] Testabruf: {type(e).__name__}")
         print("[Live-Bot] startet"); offen = N.starte(); geprueft = time.time()
         while True:
             try:

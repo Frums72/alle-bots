@@ -32,10 +32,10 @@ def aendere(k, i, e, b=None): edit.append((k, i, e, b)); return True
 N.sende, N.aendere = sende, aendere; N.BEREIT.update(N.KANAL)
 W = wissen.Wissen(); W.erwartung = lambda s, *a: (1.9, 1.6, True); W.erw_ecken_karten = lambda s: (10, 4, False)
 class A2:
-    rest = 90; limit = 100; rufe = []
-    def quoten(self, i): self.rufe.append("q"); return {}
-    def verletzte(self, d): return {}
-    def live_quoten(self, i, stand): self.rufe.append("lq"); return {(m, l + .5, x): 1.35 for m in ("ueber", "team", "hz1") for l in range(8) for x in ("", "h", "a")}
+    rest = 7000
+    def quoten(self, i): return {}
+    def ausfaelle(self, s): return {}
+    def statistik(self, s): return s
     def tag(self, d): return []
     def live(self): return []
     def einzel(self, i): return None
@@ -78,25 +78,27 @@ with contextlib.redirect_stderr(io.StringIO()): m3.live(spiel(mi=40, phase="hz1"
 assert len(post) == 1 and post[0][2] is None                                              # Bild kaputt -> Nachricht kommt trotzdem
 W.erwartung = lambda s, *a: 1 / 0; m3.plan = spiel(mi=40)
 with contextlib.redirect_stderr(io.StringIO()): m3.runde(t0)
-W.erwartung = lambda s, *a: (1.9, 1.6, True)
-# Budget: ein voller Samstag darf 100 Abfragen nicht überschreiten und muss trotzdem Tipps liefern
+W.erwartung = lambda s, *a: (1.9, 1.6, True); W.erw_ecken_karten = lambda s: (10, 4, True)
+# Voller Samstag: Tipps kommen, alles wird ausgewertet, das Tageslimit hält
 import random
-from livebot import api as AP
 class Sim(A2):
     def __init__(self): self.n = 0; self.art = {}
     @property
-    def rest(self): return max(0, 100 - self.n)
-    def z(self, a): assert self.n < 100; self.n += 1; self.art[a] = self.art.get(a, 0) + 1
-    def quoten(self, i): self.z("quote"); return {"vor_heim": 2.0, "vor_remis": 3.6, "vor_gast": 3.8, "vor_linie": 2.5, "vor_ueber": 1.75, "vor_unter": 2.1, "vor_beide": 1.7}
-    def verletzte(self, d): self.z("verletzt"); return {}
-    def live_quoten(self, i, st): self.z("livequote"); return super().live_quoten(i, st)
-    def spiel(self, i, voll=False):
+    def rest(self): return max(0, 7500 - self.n)
+    def z(self, a): self.n += 1; self.art[a] = self.art.get(a, 0) + 1
+    def quoten(self, i): self.z("quote"); assert SPIELE[i][0] > UHR[0]; return {"vor_heim": 2.0, "vor_remis": 3.6, "vor_gast": 3.8, "vor_linie": 2.5, "vor_ueber": 1.75, "vor_unter": 2.1, "vor_beide": 1.7}
+    def ausfaelle(self, s): self.z("ausfall"); return {}
+    def spiel(self, i):
         st, liga = SPIELE[i]; m = (UHR[0] - st) / 60; ph, mi = ("vor", 0) if m < 0 else ("hz1", int(m)) if m < 46 else ("pause", 45) if m < 61 else ("hz2", int(m - 16)) if m < 108 else ("ende", 90)
         tore = [(x * 60, w) for x, w in TORE[i] if x <= mi]
-        s = S(sum(w == "h" for _, w in tore), sum(w == "a" for _, w in tore), ph, mi, tore, id=i, start=st, **(druck if voll and m > 0 else {})); s.kuerzel = liga; s.voll = voll; s.geholt = UHR[0]; return s
+        s = S(sum(w == "h" for _, w in tore), sum(w == "a" for _, w in tore), ph, mi, tore, id=i, start=st); s.kuerzel = liga; s.geholt = UHR[0]; return s
+    def statistik(self, s):
+        self.z("statistik"); s.voll = True
+        for k, v in druck.items(): setattr(s.heim if k[0] == "h" else s.gast, k[2:], v)
+        s.heim.ecken = s.gast.ecken = s.minute // 16; s.heim.gelb = s.minute // 25; return s
     def tag(self, d): self.z("tag"); return [self.spiel(i) for i in SPIELE]
-    def live(self): self.z("live"); return [s for s in map(self.spiel, SPIELE) if s.laeuft]
-    def einzel(self, i): self.z("einzel"); return self.spiel(i, True)
+    def live(self): self.z("live"); return [s for s in map(self.spiel, SPIELE) if s.laeuft or s.phase == "ende" and UHR[0] - s.start < 118 * 60]
+    def einzel(self, i): self.z("einzel"); return self.statistik(self.spiel(i))
 random.seed(1); morgens = datetime.datetime(2026, 12, 19, 7, 30, tzinfo=datetime.timezone.utc).timestamp(); UHR = [morgens]; SPIELE = {}; TORE = {}
 for h, n in ((5, 6), (6.5, 14), (7, 20), (9.5, 8), (12, 10), (13, 5)):
     for _ in range(n): i = str(100 + len(SPIELE)); SPIELE[i] = (morgens + h * 3600, random.choice(["ger.1", "eng.1", "eng.3", "sco.1", "ita.1", "bel.1"])); TORE[i] = [(random.randint(1, 90), random.choice("ha")) for _ in range(random.randint(0, 5))]
@@ -105,7 +107,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     while UHR[0] < morgens + 17 * 3600: t.runde(UHR[0]); UHR[0] += 60
 alle = t.db.frage("SELECT * FROM tipps"); offen = [x for x in alle if x["status"] == "offen"]
 print(f"Samstag im Test: {sim.n} Abfragen {sim.art}, {len(alle)} Tipps ({sum(x['kanal'] == 'LIVE' for x in alle)} live), {len(offen)} offen")
-assert sim.n <= 100 and not offen and sum(x["kanal"] == "LIVE" for x in alle) >= 5 and any(x["art"] == "tagestipp" for x in alle)
+assert sim.n <= 5000 and not offen and sum(x["kanal"] == "LIVE" for x in alle) >= 5 and any(x["art"] == "tagestipp" for x in alle)
 # Zuordnung der Teamnamen zwischen beiden Anbietern
 w5 = wissen.Wissen(); P = lambda i, h, a: fussball.Spiel(i, "ger.1", "", t0, "vor", 0, fussball.Team("1" + i, h), fussball.Team("2" + i, a), kuerzel="ger.1")
 w5.plan = {"ger.1": [P("1", "M'gladbach", "Bayern"), P("2", "Dortmund", "Leipzig"), P("3", "Mainz", "Köln")]}
@@ -113,6 +115,14 @@ for h, a, soll in (("Borussia Dortmund", "RB Leipzig", "2"), ("FSV Mainz 05", "1
     e = w5.zuordnen(P("9", h, a)); assert (e.id if e else None) == soll, (h, a, e)
 alt = {"author": {"name": "BettingLab"}, "color": 1, "footer": {"text": "BettingLab · 18+"}, "description": "x **FREE BET**\n\n🎯 **über 2.5 Tore** ab 1.56\n⚽ A - B\n🏆 Primeira Liga/Portugal\n💰 0.5/10\n-# 🏁 A: Platz 2"}
 neu_ = N.glatt(alt); assert "(Quote ab 1.56)" in neu_["description"] and "Liga / Portugal" in neu_["description"] and "0.5/10" in neu_["description"] and "🏁" not in neu_["description"] and N.glatt(neu_) == neu_
+# BSD-Antworten lesen
+from livebot import bsd
+roh = {"id": 7, "league_id": 5, "league_name": "Bundesliga", "home_team_id": 1, "home_team": "A", "away_team_id": 2, "away_team": "B", "event_date": "2026-12-19T14:30:00Z", "status": "inprogress", "period": "2nd_half", "current_minute": 60, "home_score": 2, "away_score": 1, "home_score_ht": 1, "away_score_ht": 0}
+b = bsd.lies(roh); assert (b.phase, b.minute, b.stand, b.kuerzel) == ("hz2", 60, "2:1", "ger.1") and A("hz1", .5, "", b) is True and A("hz1", 1.5, "", b) is False
+b = bsd.lies({**roh, "status": "finished", "period": "FT", "current_minute": None, "home_score_ht": None}); assert b.phase == "ende" and A("hz1", .5, "", b) == "storno" and A("ueber", 2.5, "", b) is True
+b = bsd.lies({**roh, "status": "2nd_half", "period": "2T"}); assert b.phase == "hz2"
+b = bsd.lies({**roh, "status": "aet", "period": "", "home_score": 1, "extra_time_score": {"home": 1, "away": 0}}); assert A("sieg", 0, "h", b) is False and A("ueber", 2.5, "", b) is False
+assert bsd.lies({**roh, "league_id": 31}) is None and bsd.lies({**roh, "status": "postponed"}).phase == "abgesagt" and bsd.lies({**roh, "period": None}).phase == "unterbrochen"
 # Verlängerung, unterbrochen
 s = S(3, 2, "ende", 120); s.nach90 = (2, 2); assert A("ueber", 4.5, "", s) is False and A("sieg", 0, "h", s) is False
 assert A("hz1", .5, "", S(0, 0, "unterbrochen", 20)) is None
@@ -120,7 +130,7 @@ assert A("hz1", .5, "", S(0, 0, "unterbrochen", 20)) is None
 from livebot import fdorg
 class Zu(A2):
     def nein(self, *a): raise fussball.DatenFehler("gesperrt")
-    tag = live = einzel = quoten = verletzte = live_quoten = nein
+    tag = live = einzel = quoten = ausfaelle = statistik = nein
 def saison(k): return "2026", [S(3 * f, 1 * f, "ende" if f else "vor", 0, id=str(i), start=morgens + 4 * 3600 + i * 3600) for i in range(4)]
 f = 0; W6 = wissen.Wissen(); W6.plan = {"ger.1": saison("ger.1")[1]}; W6.stand = time.time(); W6.erwartung = lambda s, *a: (2.0, 1.5, True); W6.bedeutung = lambda s: []; fdorg.saison = saison; post.clear(); edit.clear()
 g = motor.Motor(speicher.Speicher(":memory:"), W6, api=Zu())
