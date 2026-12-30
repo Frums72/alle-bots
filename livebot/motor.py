@@ -288,14 +288,16 @@ class Motor:
         except Exception: return None
 
     def langzeit(self, jetzt):
-        """Mittwochs zwei neue Langzeittipps; einmal täglich prüfen, ob eine Saison zu Ende ist."""
+        """Mittwochs zwei neue Langzeittipps (die allerersten sofort); einmal täglich prüfen, ob eine Saison zu Ende ist."""
         d = uhr.de(jetzt); woche = "%d-%02d" % d.isocalendar()[:2]
-        if not self.pausiert() and "LANGZEIT" in N.BEREIT and d.weekday() == 2 and 12 <= d.hour < 20 and self.db.merker("lz_woche") != woche and jetzt - self.lz_check > 3600:
-            self.lz_check = jetzt; wahl = []
+        letzte = self.db.merker("lz_woche")
+        if not self.pausiert() and "LANGZEIT" in N.BEREIT and (d.weekday() == 2 and 12 <= d.hour < 20 and letzte != woche or letzte is None and 9 <= d.hour < 22) and jetzt - self.lz_check > 3600:
+            self.lz_check = jetzt; wahl = []; geprueft = 0
             for k in L.LIGEN:
                 try: x = L.rechne(self.w, k)
                 except fussball.DatenFehler as e: print(f"[Langzeit] {e}"); continue
                 if not x or x["fertig"] or "meister" not in x or not .25 <= x["anteil"] <= .92: continue
+                geprueft += 1
                 for a in self.lz_auswahl(k, x):
                     if .50 <= a[3] <= .80 and not self.db.frage("SELECT id FROM tipps WHERE spiel=? AND art=?", f"lz:{k}:{x['saison']}", a[0]): wahl.append((a[3] + (.15 if k in ("ger.1", "eng.1", "esp.1", "ita.1") else 0), k, x, a))
             n, arten, ligen = 0, set(), set()
@@ -308,7 +310,8 @@ class Motor:
                 if self.eintragen(N.langzeit(text, t, fussball.liga_land(k), "bis Saisonende"), png, spiel=f"lz:{k}:{x['saison']}", art=art, markt=art, linie=0, seite=wer, text=text, chance=p, quote=None, einsatz=N.einsatz(t),
                                   zeit=jetzt, paarung=fussball.LIGEN[k][0], liga=fussball.LIGEN[k][0], stand="", start=jetzt, daten=json.dumps({"titel": titel, "bild": [f"{fussball.LIGEN[k][0]}: {titel}", unter, l, h]})):
                     n += 1; arten.add(art); ligen.add(k); print(f"[Langzeit] {text} | {p:.0%}")
-            if n or not wahl: self.db.merke("lz_woche", woche)
+            print(f"[Langzeit] {geprueft} Ligen gerechnet, {len(wahl)} mögliche Tipps, {n} gesendet")
+            if n or geprueft and not wahl: self.db.merke("lz_woche", woche)
         if d.hour >= 11 and self.db.merker("lz_tag") != d.strftime("%Y-%m-%d"):
             offen = self.db.frage("SELECT * FROM tipps WHERE status='offen' AND art LIKE 'lz_%'")
             for k in {t["spiel"].split(":")[1] for t in offen}:

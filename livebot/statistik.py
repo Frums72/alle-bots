@@ -4,9 +4,11 @@ from . import nachricht as N, regeln as R, uhr
 
 
 def einheiten(z):
-    """Gewinn/Verlust in Einheiten - nur Tipps mit bekannter Quote. None, wenn es keine gibt."""
-    q = [x for x in z if x["quote"]]
-    return sum(x["einsatz"] * (x["quote"] - 1) if x["status"] == "gewonnen" else -x["einsatz"] for x in q) if q else None
+    """Gewinn/Verlust in Einheiten. Ohne feste Quote (Live, Langzeit) zählt die Mindestquote, die im Tipp steht. None ohne Tipps."""
+    return sum(x["einsatz"] * ((x["quote"] or R.mindestquote(x["chance"])) - 1) if x["status"] == "gewonnen" else -x["einsatz"] for x in z) if z else None
+
+
+def eh(v): return f"{v:+.2f}".replace("-", "−").replace(".", ",")
 
 
 WECHSEL = 6 * 3600      # Der Wett-Tag geht von 6 bis 6 Uhr: Spätspiele zählen noch zum Abend davor
@@ -71,20 +73,25 @@ def baue(db, jetzt, plan=None, abschluss=False):
     g, n = zeiten[0][1:]; live = sum(x["live"] for x in daten["offen"]); pz = lambda a, b: f"{100 * a / b:.0f}%"
     z = [f"## {N.EMOJI['red']} {'TAGESABSCHLUSS' if abschluss else 'BETTINGLAB HEUTE'}", f"**{TAGE[tag.weekday()]}, {tag.day:02}.{tag.month:02}.**"]
     z.append(f"### 🎯 {g} von {n} richtig · {pz(g, n)}" if n else "### 🎯 Noch kein Ergebnis" if not abschluss else "### 🎯 Keine Tipps ausgewertet")
+    if n: z.append(f"### 💰 {eh(einheiten(per['Heute']))} Einheiten")
     if akt >= 3: z.append(N.hot(akt) + (" · Rekord!" if akt == rekord and akt >= 5 else ""))
     z.append(f"*{kommentar(g, n, akt, live, abschluss)}*")
     heute = per["Heute"]
     if heute:
         z += ["", "**📋 Ergebnisse**"]
-        for x in heute[::-1][:8]: m = re.search(r"\d+:\d+", x["ergebnis"] or ""); z.append(f"{'✅' if x['status'] == 'gewonnen' else '❌'} {x['paarung']}{f' **{m[0]}**' if m else ''} · {x['text']}")
+        for x in heute[::-1][:8]: m = re.search(r"\d+:\d+", x["ergebnis"] or ""); z.append(f"{'✅' if x['status'] == 'gewonnen' else '❌'} {x['paarung']}{f' **{m[0]}**' if m else ''} · {x['text']} · **{eh(einheiten([x]))}**")
         if len(heute) > 8: z.append(f"-# und {len(heute) - 8} weitere")
     if offen:
         z += ["", "**⚡ Offen**"]
         for x, y in zip(offen, daten["offen"]): z.append(f"🔴 {x['paarung']} **{y['stand'].replace(' ', '')}** ({y['info'].replace('LIVE ', '')}) · {y['tipp']}" if y["live"] and "–" not in y["stand"] else f"⏳ {x['paarung']} · <t:{int(x['start'])}:R> · {y['tipp']}")
+    lang = [] if abschluss else db.frage("SELECT * FROM tipps WHERE status='offen' AND art LIKE 'lz_%' ORDER BY zeit DESC")
+    if lang:
+        z += ["", "**🏆 Langzeit**"] + [f"⏳ {x['paarung']} · {x['text']}" for x in lang[:4]]
+        if len(lang) > 4: z.append(f"-# und {len(lang) - 4} weitere")
     e = daten["einheiten"]; arten = [(N_, ok(v), len(v)) for N_ in dict.fromkeys(a[0] for a in R.ARTEN.values()) for v in [[x for x in alle if R.ARTEN[x["art"]][0] == N_]] if len(v) >= 5]
     if arten: b = max(arten, key=lambda a: (a[1] / a[2], a[2])); z += ["", f"⭐ Beste Tipp-Art: **{b[0]}** · {b[1]} von {b[2]} ({pz(b[1], b[2])})"]
     if not abschluss: z += ["", f"-# Aktualisiert <t:{int(jetzt)}:R>"]
-    embed = N._huelle(["\n".join(z)], N.GRUEN if abschluss and n and g * 2 > n else N.ROT if abschluss and n and g * 2 < n else 0xFFC83C); embed["footer"]["text"] = "Einheiten zählen nur mit Quote · 18+ · Spiel mit Verantwortung"
+    embed = N._huelle(["\n".join(z)], N.GRUEN if abschluss and n and g * 2 > n else N.ROT if abschluss and n and g * 2 < n else 0xFFC83C)
     feld = lambda na, a, b: {"name": na, "value": f"**{pz(a, b)}**\n{a} von {b}" if b else "–", "inline": True}
-    embed["fields"] = [feld("📅 Woche", *zeiten[1][1:]), feld("🗓️ Monat", *zeiten[2][1:]), feld("🏆 Gesamt", ok(alle), len(alle)), {"name": "🔥 Serie", "value": f"**{akt}**", "inline": True}, {"name": "👑 Rekord", "value": f"**{rekord}**", "inline": True}, {"name": "💰 Einheiten", "value": "–" if e is None else f"**{e:+.2f}**", "inline": True}]
+    embed["fields"] = [feld("📅 Woche", *zeiten[1][1:]), feld("🗓️ Monat", *zeiten[2][1:]), feld("🏆 Gesamt", ok(alle), len(alle)), {"name": "🔥 Serie", "value": f"**{akt}**", "inline": True}, {"name": "👑 Rekord", "value": f"**{rekord}**", "inline": True}, {"name": "💰 Einheiten", "value": "–" if e is None else f"**{eh(e)}**", "inline": True}]
     return embed, daten, json.dumps(daten, sort_keys=True) + str(int(jetzt // 600)) + str(tag)      # spätestens alle 10 Minuten frisch

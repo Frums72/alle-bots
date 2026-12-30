@@ -212,7 +212,7 @@ def tafel(t):
     else: d.text((x, 282), str(t["serie"]), font=schrift(150), fill=WEISS, anchor="mm"); d.text((x, 386), "SIEG IN FOLGE" if t["serie"] == 1 else "SIEGE IN FOLGE", font=schrift(34), fill=GRAU, anchor="mm")
     # Rechts: Rekordserie und Einheiten
     x = W - 205; e = t["einheiten"]
-    for yy, w, c, na in ((210, str(t["rekord"]), GOLD, "REKORDSERIE"), (365, "–" if e is None else f"{e:+.2f}".replace("-", "−"), WEISS if e is None or abs(e) < .005 else GRUEN if e > 0 else ROT, "EINHEITEN")): d.text((x, yy), w, font=_passend(d, w, 260, 96)[1], fill=c, anchor="mm"); d.text((x, yy + 66), na, font=schrift(32), fill=GRAU, anchor="mm")
+    for yy, w, c, na in ((210, str(t["rekord"]), GOLD, "REKORDSERIE"), (365, "–" if e is None else f"{e:+.2f}".replace("-", "−").replace(".", ","), WEISS if e is None or abs(e) < .005 else GRUEN if e > 0 else ROT, "EINHEITEN")): d.text((x, yy), w, font=_passend(d, w, 260, 96)[1], fill=c, anchor="mm"); d.text((x, yy + 66), na, font=schrift(32), fill=GRAU, anchor="mm")
     # Darunter: Heute, Woche, Monat
     y = 520; br = (W - 80 - 40) / 3
     for i, (na, a, m) in enumerate(t["zeiten"]):

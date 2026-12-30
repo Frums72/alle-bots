@@ -90,7 +90,7 @@ def kurz(text):
     return text[0].lower() + text[1:] if text.startswith(("Über", "Unter")) else text
 
 
-def quote(t): return f"@ {t.quote:.2f}" if t.quote else f"(Quote ab {t.fair * 1.02:.2f})"
+def quote(t): return f"@ {t.quote:.2f}" if t.quote else f"(Quote ab {regeln.mindestquote(t.chance):.2f})"
 
 
 einsatz = regeln.einsatz

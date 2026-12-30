@@ -143,6 +143,16 @@ tm.tafel(dt(2026, 12, 30, 6)); assert not post and "TAGESABSCHLUSS" in edit[-1][
 tm.tafel(dt(2026, 12, 30, 6, 30)); assert len(edit) == z_ and not post
 tm.tafel(dt(2026, 12, 30, 9)); assert len(post) == 1 and "Mittwoch, 30.12." in post[0][1]["description"] and "Noch kein Ergebnis" in post[0][1]["description"]
 tip("c", "gewonnen", dt(2026, 12, 30, 15)); tm.tafel(dt(2026, 12, 30, 15, 1)); assert len(post) == 1 and "✅ Heim c – Gast c **2:1**" in edit[-1][2]["description"] and len(edit[-1][2]["fields"]) == 6
+# Einheiten ohne feste Quote: Mindestquote aus dem Tipp (1.02 / 0.7 = 1.46); mit Quote zählt die Quote
+ez = lambda st_, q=None, c_=.7: dict(status=st_, quote=q, chance=c_, einsatz=.5)
+assert abs(statistik.einheiten([ez("gewonnen")]) - .23) < 1e-9 and abs(statistik.einheiten([ez("gewonnen", 2.0), ez("verloren")])) < 1e-9 and statistik.einheiten([]) is None
+d_ = edit[-1][2]; assert "+0,23 Einheiten" in d_["description"] and "**+0,23**" in d_["description"] and d_["fields"][5]["value"] == "**−0,04**" and "nur mit Quote" not in d_["footer"]["text"], d_
+# Langzeit: die allerersten Tipps auch ohne Mittwoch, danach nur mittwochs; Datenausfall verbraucht die Woche nicht; offene stehen in der Tagesnachricht
+x.update(fertig=False, anteil=.5, meister={"1": .7, "2": .2, "3": .1}, top={"1": .95, "2": .75, "3": .3}, abstieg={"1": .01, "2": .2, "3": .79}, torjaeger={"9": .6}); N.sende = sende
+lz = neu(); post.clear(); L_alt = L.rechne; L.rechne = lambda *a: None; lz.langzeit(dt(2026, 12, 31, 10)); assert not post and lz.db.merker("lz_woche") is None
+L.rechne = L_alt; lz.langzeit(dt(2026, 12, 31, 11, 1)); assert len(post) == 2; lz.langzeit(dt(2027, 1, 5, 13)); assert len(post) == 2
+assert "🏆 Langzeit" in statistik.baue(lz.db, dt(2026, 12, 31, 12))[0]["description"] and "Langzeit" not in statistik.baue(lz.db, dt(2026, 12, 31, 12), abschluss=True)[0]["description"]
+x.update(fertig=True)
 # Einsatz und Highbet
 from livebot import regeln as RR
 TT = lambda art, c, q=None: RR.Tipp(art, "ueber", 2.5, "", "Über 2,5 Tore", c, quote=q)

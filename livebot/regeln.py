@@ -154,6 +154,9 @@ def einsatz(t):
     return 1.0 if t.quote and t.quote * t.chance >= 1.03 else .5      # vor dem Spiel ist mehr Sicherheit nicht belegt
 
 
+def mindestquote(chance): return round(1.02 / (chance or 1), 2)      # ab hier lohnt sich der Tipp; steht so in der Nachricht
+
+
 def ist_high(e, art): return e >= HIGH and ARTEN[art][1] == "LIVE"
 
 
