@@ -134,7 +134,9 @@ class Value:
     def bericht(self, s, liste):
         """Kurz fürs Log: gefunden? beste Value (Quote mal Chance)?"""
         e = passend(liste, s); b = bewerte(e) if e else []
-        return f"{s.heim.name}-{s.gast.name} " + (f"{max(p * q for _, _, _, p, q, _ in b):.3f}" + ("" if any(x[5] for x in b) else " (Mittelwert)") if b else "keine Quoten" if e else "NICHT GEFUNDEN")
+        if not b: return f"{s.heim.name}-{s.gast.name} " + ("keine Quoten" if e else "NICHT GEFUNDEN")
+        m, l, i, p, q, scharf = max(b, key=lambda x: x[3] * x[4])
+        return f"{s.heim.name}-{s.gast.name} {p * q:.3f} ({'1X2'[i] if m == 'h2h' else ('Über ', 'Unter ')[i] + str(l)} @ {q:.2f}, fair {1 / p:.2f}{'' if scharf else ', Mittelwert'})"
 
     def live_quote(self, s, t, jetzt):
         """Echte Live-Quote für 'Über x Tore'. None, wenn es keine passende gibt."""
