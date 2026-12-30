@@ -196,6 +196,8 @@ vv = V.Value(speicher.Speicher(":memory:")); f_ = lambda ue, **k: vv.tipps(vs, [
 x_ = f_([(2.12, 1.7), (2.10, 1.75), (1.9, 1.85), (1.88, 1.9)]); assert len(x_) == 1 and x_[0].quote == 2.10 and x_[0].text == "Über 2,5 Tore" and abs(x_[0].chance - .5) < 1e-6, x_
 assert not f_([(2.12, 1.7), (1.95, 1.75), (1.9, 1.85), (1.88, 1.9)]) and not f_([(2.6, 1.7)] * 4) and not f_([(2.12, 1.7)] * 3)      # Ausreißer, unglaubwürdig, zu wenige Anbieter
 assert not vv.tipps(S(phase="vor", start=t0 + 7200), [ang(t0 + 7200, "Dortmund", "RB Leipzig", (1.9, 3.4, 3.7), [(2.1, 1.7)] * 4)]) and RR.einsatz(x_[0]) == 1.5 and "VALUE BET" in N.tipp(vs, x_[0])["description"] and "Value +5 %" in N.tipp(vs, x_[0])["description"] and "Value" not in N.fertig(N.tipp(vs, x_[0]), "gewonnen")["description"].replace("VALUE BET", "")
+hs_ = S(phase="vor", start=t0 + 7200); hs_.heim.name, hs_.gast.name = "St. Johnstone", "Heart of Midlothian"; an_ = lambda a, b, d=0: ang(t0 + 7200 + d, a, b, (1.9, 3.4, 3.7), [(2.1, 1.7)] * 4)
+assert V.passend([an_("Kilmarnock", "Falkirk"), an_("St Johnstone", "Hearts")], hs_)["away_team"] == "Hearts" and V.passend([an_("Kilmarnock", "Hearts")], hs_) is None and V.passend([an_("St Johnstone", "Hearts", 6000)], hs_) is None
 # Ganzer Samstag mit Quotenvergleich: Value-Tipps kommen, Punkte reichen, schlechte Live-Quoten werden abgelehnt
 os.environ["ODDS_API_KEY"] = "test"; abfragen = []; UM = {v: k for k, v in V.LIGA.items()}; LIVEQ = [1.60]
 class Antw:

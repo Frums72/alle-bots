@@ -60,8 +60,12 @@ def bewerte(ev, max_alter=1200):
 
 def passend(liste, s):
     """Dasselbe Spiel beim anderen Anbieter finden (Anstoß und beide Namen)."""
-    k = [(min(aehnlich(e["home_team"], s.heim.name), aehnlich(e["away_team"], s.gast.name)), e) for e in liste if abs(_zeit(e["commence_time"]) - s.start) < 2 * 3600]
-    w, e = max(k, key=lambda x: x[0], default=(0, None)); return e if w >= .72 else None
+    k = [(*sorted((aehnlich(e["home_team"], s.heim.name), aehnlich(e["away_team"], s.gast.name))), e) for e in liste if abs(_zeit(e["commence_time"]) - s.start) < 2 * 3600]
+    u, o, e = max(k, key=lambda x: x[:2], default=(0, 0, None))
+    if u >= .72: return e
+    # Spitzname ("Hearts"): genau ein Spiel hat denselben anderen Verein zur selben Zeit
+    k = [x for x in k if x[1] == 1 and x[0] >= .35 and abs(_zeit(x[2]["commence_time"]) - s.start) < 900]
+    return k[0][2] if len(k) == 1 else None
 
 
 class Value:
