@@ -77,6 +77,7 @@
 #   • TELEGRAM_CHAT_PREMATCH: als env var
 import os, requests, re, time, threading, random
 from datetime import datetime, timezone, timedelta
+from livebot import uhr as de_uhr
 
 # ============================================================
 #  BUILD-VERSION – bei jedem Deploy prüfbar im Railway-Log (ganz oben) und in der
@@ -449,12 +450,15 @@ def _af_fixture_zu_prematch(fx: dict) -> dict:
     comp = fx.get("competition") or {}
     country = fx.get("country") or {}
     # v60: livescore-api.com liefert Uhrzeiten in UTC (kein timezone-Parameter wie
-    # vorher bei API-Football). +2h passt zur restlichen Codebasis, die für
-    # "deutsche Zeit" ebenfalls fest +2h auf UTC rechnet (siehe de_now() oben).
+    # vorher bei API-Football) -> in deutsche Zeit umrechnen (Sommer +2h, Winter +1h).
     zeit = fx.get("time","?") or "?"
     try:
         h,mi = zeit.split(":")[:2]
-        stunde = (int(h)+2) % 24
+        try:
+            tag = de_uhr.mittag(str(fx.get("date",""))[:10])
+        except ValueError:
+            tag = time.time()
+        stunde = (int(h) + de_uhr.de(tag).hour - datetime.fromtimestamp(tag, timezone.utc).hour) % 24
         zeit = f"{stunde:02d}:{mi}"
     except Exception:
         zeit = zeit[:5] if len(zeit) >= 5 else zeit
@@ -721,13 +725,14 @@ def notified_sets_laden():
 # ============================================================
 
 def jetzt():
-    return (datetime.now(timezone.utc)+timedelta(hours=2)).strftime("%H:%M")
+    return de_now().strftime("%H:%M")
 
 def heute():
-    return (datetime.now(timezone.utc)+timedelta(hours=2)).strftime("%d.%m.%Y")
+    return de_now().strftime("%d.%m.%Y")
 
 def de_now():
-    return datetime.now(timezone.utc)+timedelta(hours=2)
+    """Deutsche Zeit, Sommer- und Winterzeit automatisch."""
+    return de_uhr.de(time.time())
 
 def parse_score(score_str):
     try:
