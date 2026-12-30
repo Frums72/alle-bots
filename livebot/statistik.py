@@ -8,7 +8,10 @@ def einheiten(z):
     return sum(x["einsatz"] * ((x["quote"] or R.mindestquote(x["chance"])) - 1) if x["status"] == "gewonnen" else -x["einsatz"] for x in z) if z else None
 
 
-def eh(v): return f"{v:+.2f}".replace("-", "−").replace(".", ",")
+EURO = 10      # so viel ist eine Einheit in der Anzeige
+
+
+def geld(v): return f"{v * EURO:+.2f} €".replace("-", "−").replace(".", ",")
 
 
 WECHSEL = 6 * 3600      # Der Wett-Tag geht von 6 bis 6 Uhr: Spätspiele zählen noch zum Abend davor
@@ -68,18 +71,18 @@ def baue(db, jetzt, plan=None, abschluss=False):
     # Laufende Spiele zuerst, dann die nächsten Anstoßzeiten. Langzeit-Tipps stehen in ihrem eigenen Kanal.
     offen = [] if abschluss else sorted(db.frage("SELECT * FROM tipps WHERE status='offen' AND art NOT LIKE 'lz_%'"), key=lambda x: (x["start"] > jetzt, x["start"] if x["start"] > jetzt else -x["zeit"]))[:3]
     akt, rekord = serie([x["status"] == "gewonnen" for x in alle]); kurz = [x for x in alle if not x["art"].startswith("lz_")][-3:][::-1]; zl = lambda x: spiel_zeile(x, plan.get(x["spiel"]), jetzt)
-    daten = dict(richtig=ok(alle), gesamt=len(alle), einheiten=einheiten(alle), serie=akt, rekord=rekord, zeiten=zeiten, offen=[zl(x) for x in offen], vorbei=[zl(x) for x in kurz])
+    daten = dict(richtig=ok(alle), gesamt=len(alle), einheiten=einheiten(alle), serie=akt, rekord=rekord, zeiten=zeiten, gewinn=[einheiten(per[n]) for n in ("Heute", "Diese Woche", "Dieser Monat")], offen=[zl(x) for x in offen], vorbei=[zl(x) for x in kurz])
     if abschluss: daten["zeiten"][0] = (f"{TAGE[tag.weekday()]}", *zeiten[0][1:])
     g, n = zeiten[0][1:]; live = sum(x["live"] for x in daten["offen"]); pz = lambda a, b: f"{100 * a / b:.0f}%"
     z = [f"## {N.EMOJI['red']} {'TAGESABSCHLUSS' if abschluss else 'BETTINGLAB HEUTE'}", f"**{TAGE[tag.weekday()]}, {tag.day:02}.{tag.month:02}.**"]
     z.append(f"### 🎯 {g} von {n} richtig · {pz(g, n)}" if n else "### 🎯 Noch kein Ergebnis" if not abschluss else "### 🎯 Keine Tipps ausgewertet")
-    if n: z.append(f"### 💰 {eh(einheiten(per['Heute']))} Einheiten")
+    if n: z.append(f"### 💰 {geld(einheiten(per['Heute']))}")
     if akt >= 3: z.append(N.hot(akt) + (" · Rekord!" if akt == rekord and akt >= 5 else ""))
     z.append(f"*{kommentar(g, n, akt, live, abschluss)}*")
     heute = per["Heute"]
     if heute:
         z += ["", "**📋 Ergebnisse**"]
-        for x in heute[::-1][:8]: m = re.search(r"\d+:\d+", x["ergebnis"] or ""); z.append(f"{'✅' if x['status'] == 'gewonnen' else '❌'} {x['paarung']}{f' **{m[0]}**' if m else ''} · {x['text']} · **{eh(einheiten([x]))}**")
+        for x in heute[::-1][:8]: m = re.search(r"\d+:\d+", x["ergebnis"] or ""); z.append(f"{'✅' if x['status'] == 'gewonnen' else '❌'} {x['paarung']}{f' **{m[0]}**' if m else ''} · {x['text']} · **{geld(einheiten([x]))}**")
         if len(heute) > 8: z.append(f"-# und {len(heute) - 8} weitere")
     if offen:
         z += ["", "**⚡ Offen**"]
@@ -90,8 +93,11 @@ def baue(db, jetzt, plan=None, abschluss=False):
         if len(lang) > 4: z.append(f"-# und {len(lang) - 4} weitere")
     e = daten["einheiten"]; arten = [(N_, ok(v), len(v)) for N_ in dict.fromkeys(a[0] for a in R.ARTEN.values()) for v in [[x for x in alle if R.ARTEN[x["art"]][0] == N_]] if len(v) >= 5]
     if arten: b = max(arten, key=lambda a: (a[1] / a[2], a[2])); z += ["", f"⭐ Beste Tipp-Art: **{b[0]}** · {b[1]} von {b[2]} ({pz(b[1], b[2])})"]
-    if not abschluss: z += ["", f"-# Aktualisiert <t:{int(jetzt)}:R>"]
+    n_ = db.frage("SELECT COUNT(*) n FROM sqlite_master WHERE name='schatten'")[0]["n"] and db.frage("SELECT COUNT(*) n FROM schatten WHERE treffer IS NOT NULL")[0]["n"]
+    if n_ >= 30: z += [f"🧠 Aus **{n_}** beobachteten Situationen gelernt"]
+    z += ["", f"-# 1 Einheit = {EURO} €, gerechnet mit der Quote aus dem Tipp"]
+    if not abschluss: z += [f"-# Aktualisiert <t:{int(jetzt)}:R>"]
     embed = N._huelle(["\n".join(z)], N.GRUEN if abschluss and n and g * 2 > n else N.ROT if abschluss and n and g * 2 < n else 0xFFC83C)
-    feld = lambda na, a, b: {"name": na, "value": f"**{pz(a, b)}**\n{a} von {b}" if b else "–", "inline": True}
-    embed["fields"] = [feld("📅 Woche", *zeiten[1][1:]), feld("🗓️ Monat", *zeiten[2][1:]), feld("🏆 Gesamt", ok(alle), len(alle)), {"name": "🔥 Serie", "value": f"**{akt}**", "inline": True}, {"name": "👑 Rekord", "value": f"**{rekord}**", "inline": True}, {"name": "💰 Einheiten", "value": "–" if e is None else f"**{eh(e)}**", "inline": True}]
+    feld = lambda na, a, b, v: {"name": na, "value": f"**{pz(a, b)}** · {a} von {b}\n{geld(v)}" if b else "–", "inline": True}; platz = sum(x["einsatz"] for x in alle)
+    embed["fields"] = [feld("📅 Woche", *zeiten[1][1:], einheiten(per["Diese Woche"])), feld("🗓️ Monat", *zeiten[2][1:], einheiten(per["Dieser Monat"])), feld("🏆 Gesamt", ok(alle), len(alle), e), {"name": "🔥 Serie", "value": f"**{akt}**", "inline": True}, {"name": "👑 Rekord", "value": f"**{rekord}**", "inline": True}, {"name": "💰 Bilanz", "value": "–" if e is None else f"**{geld(e)}**\naus {platz * EURO:.0f} € Einsatz", "inline": True}]
     return embed, daten, json.dumps(daten, sort_keys=True) + str(int(jetzt // 600)) + str(tag)      # spätestens alle 10 Minuten frisch

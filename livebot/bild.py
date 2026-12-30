@@ -150,6 +150,11 @@ def rangliste(titel, unter, zeilen, hervor=0, status=None):
 ORANGE = (255, 122, 30)
 
 
+def geld(v):
+    """Einheiten als Betrag bei 10 € je Einheit."""
+    w = v * 10; return (f"{w:+.0f} €" if abs(w) >= 1000 else f"{w:+.2f} €").replace("-", "−").replace(".", ",")
+
+
 def _schein(b, x, y, r, farbe, st=.5):
     """Weiches Leuchten auf den Hintergrund legen."""
     k = 8; m = Image.new("L", (b.width // k, b.height // k)); ImageDraw.Draw(m).ellipse(((x - r * .6) / k, (y - r * .6) / k, (x + r * .6) / k, (y + r * .6) / k), fill=int(255 * st))
@@ -212,13 +217,15 @@ def tafel(t):
     else: d.text((x, 282), str(t["serie"]), font=schrift(150), fill=WEISS, anchor="mm"); d.text((x, 386), "SIEG IN FOLGE" if t["serie"] == 1 else "SIEGE IN FOLGE", font=schrift(34), fill=GRAU, anchor="mm")
     # Rechts: Rekordserie und Einheiten
     x = W - 205; e = t["einheiten"]
-    for yy, w, c, na in ((210, str(t["rekord"]), GOLD, "REKORDSERIE"), (365, "–" if e is None else f"{e:+.2f}".replace("-", "−").replace(".", ","), WEISS if e is None or abs(e) < .005 else GRUEN if e > 0 else ROT, "EINHEITEN")): d.text((x, yy), w, font=_passend(d, w, 260, 96)[1], fill=c, anchor="mm"); d.text((x, yy + 66), na, font=schrift(32), fill=GRAU, anchor="mm")
+    for yy, w, c, na in ((210, str(t["rekord"]), GOLD, "REKORDSERIE"), (365, "–" if e is None else geld(e), WEISS if e is None or abs(e) < .005 else GRUEN if e > 0 else ROT, "BILANZ · 1 EINHEIT = 10 €")): d.text((x, yy), w, font=_passend(d, w, 260, 96)[1], fill=c, anchor="mm"); d.text((x, yy + 66), na, font=schrift(32 if len(na) < 16 else 26), fill=GRAU, anchor="mm")
     # Darunter: Heute, Woche, Monat
     y = 520; br = (W - 80 - 40) / 3
     for i, (na, a, m) in enumerate(t["zeiten"]):
         x = 40 + i * (br + 20); p = a / m if m else 0; c = fa(p) if m else GRAU; d.rounded_rectangle((x, y, x + br, y + 186), 26, fill=KARTE, outline=(48, 56, 76), width=2)
         d.text((x + 28, y + 40), na.upper(), font=schrift(32), fill=GRAU, anchor="lm"); d.text((x + 28, y + 100), f"{p * 100:.0f}%" if m else "–", font=schrift(78), fill=WEISS if m else GRAU, anchor="lm"); d.text((x + br - 28, y + 106), f"{a} von {m}" if m else "keine Tipps", font=schrift(34), fill=c, anchor="rm")
         d.rounded_rectangle((x + 28, y + 150, x + br - 28, y + 160), 5, fill=(48, 56, 76))
+        v = t.get("gewinn", [None] * 3)[i]
+        if v is not None: tx, f = _passend(d, geld(v), br - 200, 36, 24); d.text((x + br - 28, y + 40), tx, font=f, fill=GRUEN if v > .004 else ROT if v < -.004 else GRAU, anchor="rm")
         if p: d.rounded_rectangle((x + 28, y + 150, x + 28 + max(10, (br - 56) * p), y + 160), 5, fill=c)
     y += 186
     for titel, z in bloecke:

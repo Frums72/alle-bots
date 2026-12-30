@@ -9,10 +9,11 @@ from . import modell as M
 ARTEN = {  # Kürzel: (Name in der Statistik, Kanal)
     "torwart":  ("0:0-Alarm", "LIVE"), "torflut": ("Torflut", "LIVE"), "tore": ("Tore 2. Halbzeit", "LIVE"), "comeback": ("Comeback", "LIVE"),
     "druck":    ("Druckphase", "LIVE"), "ecken": ("Ecken", "LIVE"), "karten": ("Karten", "LIVE"), "rotkarte": ("Überzahl", "LIVE"), "hz1tore": ("Tor in Halbzeit 1", "LIVE"),
-    "vztore":   ("Vor dem Spiel", "SCHEINE"), "tagestipp": ("Tipp des Tages", "SCHEINE"),
+    "vztore":   ("Vor dem Spiel", "SCHEINE"), "value": ("Value", "SCHEINE"), "tagestipp": ("Tipp des Tages", "SCHEINE"),
     "lz_meister": ("Langzeit", "LANGZEIT"), "lz_top": ("Langzeit", "LANGZEIT"), "lz_abstieg": ("Langzeit", "LANGZEIT"), "lz_torjaeger": ("Langzeit", "LANGZEIT"),
 }
 MAX = 0.84
+NUR_LIVE = "art NOT IN ('vztore','value','tagestipp') AND art NOT LIKE 'lz_%'"
 
 
 @dataclass
@@ -151,7 +152,7 @@ def einsatz(t):
     """Von 10 Einheiten, je sicherer desto mehr. Highbet (ab 2): nur Live-Tipparten, die im Rückblick ab 82 % auch so oft trafen."""
     if t.art in HIGH_ARTEN and t.chance >= HIGH_AB: return 2.5 if t.chance >= .835 else HIGH
     if ARTEN[t.art][1] == "LIVE": return 1.5 if t.chance >= .78 else 1.0 if t.chance >= .74 else .5
-    return 1.0 if t.quote and t.quote * t.chance >= 1.03 else .5      # vor dem Spiel ist mehr Sicherheit nicht belegt
+    return 1.5 if t.quote and t.quote * t.chance >= 1.05 and t.chance >= .5 else 1.0 if t.quote and t.quote * t.chance >= 1.03 else .5      # vor dem Spiel ist mehr Sicherheit nicht belegt
 
 
 def mindestquote(chance): return round(1.02 / (chance or 1), 2)      # ab hier lohnt sich der Tipp; steht so in der Nachricht
@@ -160,9 +161,9 @@ def mindestquote(chance): return round(1.02 / (chance or 1), 2)      # ab hier l
 def ist_high(e, art): return e >= HIGH and ARTEN[art][1] == "LIVE"
 
 
-def preis_ok(t):
+def preis_ok(t, ab=.93):
     """Bekannte Quote deutlich unter dem fairen Preis? Dann lohnt sich der Tipp nicht."""
-    return t.quote is None or (t.quote >= 1.20 and t.quote * t.chance >= .93)
+    return t.quote is None or (t.quote >= 1.20 and t.quote * t.chance >= ab)
 
 
 # ── Auswertung ──────────────────────────────────────────────────────────

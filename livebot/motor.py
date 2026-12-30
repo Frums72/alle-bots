@@ -4,8 +4,9 @@ Jede Minute eine Live-Liste, dazu Statistiken der interessantesten Spiele. Quote
 Anpfiff geholt. Fällt die Hauptquelle aus, laufen Scheine und Langzeit über football-data.org weiter.
 """
 import copy, json, os, threading, time, traceback
-from . import bild, fdorg, fussball, langzeit as L, nachricht as N, regeln as R, statistik, uhr
+from . import bild, fdorg, fussball, langzeit as L, nachricht as N, regeln as R, statistik, uhr, value as V
 from .bsd import Bsd
+from .lernen import Lernen
 from .speicher import Speicher
 from .wissen import Wissen
 
@@ -16,7 +17,9 @@ MAX_SPIEL = 1                       # ein Live-Tipp pro Spiel
 ABSTAND = 5 * 60                    # so lange Pause zwischen zwei Live-Tipps
 MAX_HIGH = 2                        # Highbets am Tag
 MIN_LIVE = .70                      # nur Live-Tipps ab dieser Chance
-VORHER_TAG = int(os.environ.get("VORHER_MAX_PRO_TAG", 4))
+VORHER_TAG = int(os.environ.get("VORHER_MAX_PRO_TAG", 6))
+OHNE_VERGLEICH = 2                  # davon höchstens so viele ohne Quotenvergleich (im Rückblick rund 7 % Minus)
+LIVE_AB = .97                       # echte Live-Quote mal Chance mindestens so hoch
 TOP = {"ger.1", "eng.1", "esp.1", "ita.1", "fra.1", "uefa.champions", "ger.dfb_pokal"}
 GUT = {"uefa.europa", "uefa.europa.conf", "ger.2", "ned.1", "por.1", "tur.1", "eng.2"}
 RANG = lambda k: 1.0 if k in TOP else .5 if k in GUT else .2
@@ -27,7 +30,7 @@ AUSSCHLUSS = ("friendly", "u17", "u18", "u19", "u20", "u21", "u23", "women's fri
 class Motor:
     def __init__(self, speicher=None, wissen=None, pausiert=lambda: False, api=None):
         self.pausiert = pausiert
-        self.db = speicher or Speicher(); self.w = wissen or Wissen(); self.api = api or Bsd()
+        self.db = speicher or Speicher(); self.w = wissen or Wissen(); self.api = api or Bsd(); self.lern = Lernen(self.db); self.val = V.Value(self.db); self.abgelehnt = {}
         self.plan = {}; self.plan_zeit = 0; self.plan_tag = None; self.ersatz = False      # Spiele von heute; ersatz: nur football-data.org
         self.voll = {}; self.live_zeit = 0; self.geprueft = {}; self.nachschau = {}; self.gezaehlt = {}
         self.gewonnen_seit = {}; self.letzter_lauf = 0; self.status = "startet"; self.vorher_geprueft = {}; self.bildstand = {}; self.tafelstand = None; self.lz_check = 0
@@ -96,12 +99,14 @@ class Motor:
             if not (s.phase == alt.phase == "ende" and alt.voll and s.stand == alt.stand): self.plan[i] = s
         self.nachzaehlen(jetzt)
         if self.pausiert() or "LIVE" not in N.BEREIT: return
-        tipps = self.db.frage("SELECT spiel, zeit FROM tipps WHERE zeit>? AND art NOT IN ('vztore','tagestipp') AND art NOT LIKE 'lz_%'", jetzt - 6 * 3600)
-        if sum(jetzt - x["zeit"] < 3600 for x in tipps) >= MAX_STUNDE or any(jetzt - x["zeit"] < ABSTAND for x in tipps): return
+        tipps = self.db.frage("SELECT spiel, zeit FROM tipps WHERE zeit>? AND " + R.NUR_LIVE, jetzt - 6 * 3600)
+        # Gerade kein Platz für einen Tipp? Dann mit übrigen Abfragen trotzdem zuschauen und lernen
+        zu = sum(jetzt - x["zeit"] < 3600 for x in tipps) >= MAX_STUNDE or any(jetzt - x["zeit"] < ABSTAND for x in tipps)
+        if zu and self.api.rest < 3000: return
         def wert(s): return RANG(s.kuerzel) + min(1, (jetzt - self.geprueft.get(s.id, 0)) / 900) + (.3 if s.summe == 0 and s.minute >= 25 or s.summe >= 3 else 0) + (.2 if abs(s.heim.tore - s.gast.tore) == 1 else 0)
-        kand = [s for s in da.values() if s.laeuft and 10 <= s.minute <= 78 and not self.haengt(s, jetzt) and jetzt - self.geprueft.get(s.id, 0) > 170 and sum(x["spiel"] == s.id for x in tipps) < MAX_SPIEL]
+        kand = [s for s in da.values() if s.laeuft and 10 <= s.minute <= 78 and not self.haengt(s, jetzt) and jetzt - self.geprueft.get(s.id, 0) > (600 if zu else 170) and (zu or sum(x["spiel"] == s.id for x in tipps) < MAX_SPIEL)]
         self.voll = {}
-        for s in sorted(kand, key=wert, reverse=True)[:3 if spar else 10]:
+        for s in sorted(kand, key=wert, reverse=True)[:4 if zu else 3 if spar else 10]:
             self.geprueft[s.id] = jetzt; self.api.statistik(s)
             if s.hat_stats: self.quoten(s, jetzt, 0); self.voll[s.id] = s
         self.live(self.voll, jetzt)
@@ -154,16 +159,19 @@ class Motor:
         d = uhr.de(jetzt); return jetzt - d.hour * 3600 - d.minute * 60 - d.second
 
     def live(self, alle, jetzt):
-        heute = self.tagesanfang(jetzt)
-        tipps = self.db.frage("SELECT spiel, art, zeit, einsatz FROM tipps WHERE zeit>? AND art NOT IN ('vztore','tagestipp') AND art NOT LIKE 'lz_%'", min(heute, jetzt - 6 * 3600))
-        if sum(jetzt - t["zeit"] < 3600 for t in tipps) >= MAX_STUNDE or any(jetzt - t["zeit"] < ABSTAND for t in tipps): return
-        wahl = []; high = sum(R.ist_high(t["einsatz"], t["art"]) and t["zeit"] >= heute for t in tipps)
+        heute = self.tagesanfang(jetzt); moeglich = {}
         for s in alle.values():
             if not s.laeuft or any(a in (s.liga + " " + s.runde).lower() for a in AUSSCHLUSS) or self.haengt(s, jetzt): continue
+            moeglich[s.id] = R.live(s, self.w.erwartung(s), self.w.erw_ecken_karten(s))
+            for t in moeglich[s.id]: self.lern.merke(s, t, jetzt); self.lern.korrigiere(t, jetzt)
+        tipps = self.db.frage("SELECT spiel, art, zeit, einsatz FROM tipps WHERE zeit>? AND " + R.NUR_LIVE, min(heute, jetzt - 6 * 3600))
+        if sum(jetzt - t["zeit"] < 3600 for t in tipps) >= MAX_STUNDE or any(jetzt - t["zeit"] < ABSTAND for t in tipps): return
+        wahl = []; high = sum(R.ist_high(t["einsatz"], t["art"]) and t["zeit"] >= heute for t in tipps)
+        for s in (alle[i] for i in moeglich):
             meine = [t for t in tipps if t["spiel"] == s.id]
             if len(meine) >= MAX_SPIEL: continue
-            for t in R.live(s, self.w.erwartung(s), self.w.erw_ecken_karten(s)):
-                if t.chance < MIN_LIVE or not R.preis_ok(t) or any(x["art"] == t.art for x in meine): continue
+            for t in moeglich[s.id]:
+                if jetzt - self.abgelehnt.get((s.id, t.art), 0) < 480 or t.chance < MIN_LIVE or not R.preis_ok(t) or any(x["art"] == t.art for x in meine): continue
                 if sum(x["art"] == t.art and x["zeit"] >= heute for x in tipps) >= MAX_ART_TAG: continue
                 # selten + bekannte Liga + gute Quote zuerst
                 wert = t.chance + (.15 if s.kuerzel in TOP else 0) \
@@ -172,7 +180,11 @@ class Motor:
                     if high >= MAX_HIGH or not s.quoten or s.minute > 70: continue
                     wert += 1
                 wahl.append((wert, s, t))
-        for _, s, t in sorted(wahl, key=lambda x: -x[0]):      # nur der beste Tipp der Runde
+        for n, (_, s, t) in enumerate(sorted(wahl, key=lambda x: -x[0])):      # nur der beste Tipp der Runde
+            if n < 2:      # echte Live-Quote ansehen: zu klein heißt kein Tipp
+                try: t.quote = self.val.live_quote(s, t, jetzt)
+                except fussball.DatenFehler as e: print(f"[Value] {e}")
+                if not R.preis_ok(t, LIVE_AB): self.abgelehnt[s.id, t.art] = jetzt; print(f"[Value] kein Tipp, Quote {t.quote} zu klein für {t.chance:.0%}: {s.heim.name} - {s.gast.name}, {t.text}"); continue
             if self.sende(s, t, jetzt): return
 
     def hintergrund(self, s, jetzt):
@@ -187,24 +199,55 @@ class Motor:
     def vorher(self, alle, jetzt):
         """Rund eine Stunde vor Anpfiff, wichtigste Ligen zuerst."""
         if self.pausiert() or "SCHEINE" not in N.BEREIT: return
-        heute = self.db.frage("SELECT zeit, start FROM tipps WHERE art='vztore' AND zeit>=?", self.tagesanfang(jetzt))
-        if len(heute) >= VORHER_TAG or any(jetzt - t["zeit"] < 600 for t in heute): return
+        heute = self.db.frage("SELECT zeit, start, art FROM tipps WHERE art IN ('vztore','value') AND zeit>=?", self.tagesanfang(jetzt))
+        if len(heute) >= VORHER_TAG or sum(t["art"] == "vztore" for t in heute) >= OHNE_VERGLEICH or any(jetzt - t["zeit"] < 600 for t in heute): return
         for s in sorted(alle.values(), key=lambda s: -RANG(s.kuerzel)):
             if s.phase != "vor" or not 5 * 60 < s.start - jetzt < 65 * 60 or s.id in self.vorher_geprueft: continue
             if sum(abs(t["start"] - s.start) < 1800 for t in heute) >= 2: continue      # höchstens 2 zur selben Anstoßzeit
-            z = self.w.zuordnen(s)      # dasselbe Spiel kann unter zwei Nummern laufen
-            if self.db.frage("SELECT id FROM tipps WHERE spiel IN (?,?) AND art IN ('vztore','tagestipp')", s.id, "fd:" + z.id if z else s.id): continue
+            if self.schon_vorab(s) or self.val.liga(s.kuerzel, jetzt, 6 * 3600, neu=False): continue      # im Vergleich war dort keine Value
             self.quoten(s, jetzt, 1800)
             self.vorher_geprueft[s.id] = jetzt
-            w = [t for t in R.vorher(s, self.w.erwartung(s)) if t.chance >= .61 and R.preis_ok(t)]
+            w = R.vorher(s, self.w.erwartung(s))
+            for t in w[:1]: self.lern.merke(s, t, jetzt)
+            w = [t for t in (self.lern.korrigiere(t, jetzt) for t in w) if t.chance >= .61 and R.preis_ok(t)]
             if not s.quoten: w = R.ohne_quote(w)
             if w and self.sende(s, w[0], jetzt, self.hintergrund(s, jetzt)): return
+
+    def schon_vorab(self, s):
+        z = self.w.zuordnen(s)      # dasselbe Spiel kann unter zwei Nummern laufen
+        return bool(self.db.frage("SELECT id FROM tipps WHERE spiel IN (?,?) AND art IN ('vztore','value','tagestipp')", s.id, "fd:" + z.id if z else s.id))
+
+    def value(self, alle, jetzt):
+        """Quoten der Anbieter vergleichen und den besten Value-Tipp posten. Je Runde höchstens eine Liga abfragen."""
+        d = uhr.de(jetzt)
+        if self.pausiert() or self.ersatz or "SCHEINE" not in N.BEREIT or not 10 <= d.hour < 23 or not self.val.an(): return
+        if d.hour < 13 and self.db.merker("tagestipp") != d.strftime("%Y-%m-%d"): return      # erst der Tipp des Tages
+        heute = self.db.frage("SELECT zeit, start FROM tipps WHERE art IN ('vztore','value') AND zeit>=?", self.tagesanfang(jetzt))
+        if len(heute) >= VORHER_TAG or any(jetzt - t["zeit"] < 600 for t in heute): return
+        bald = [s for s in alle.values() if s.phase == "vor" and 10 * 60 < s.start - jetzt < 3 * 3600 and s.kuerzel in V.LIGA and not self.schon_vorab(s)]
+        ligen = {}
+        for s in bald: ligen.setdefault(s.kuerzel, []).append(s)
+        wahl = []; frei = True
+        for k in sorted(ligen, key=lambda k: (-RANG(k), -len(ligen[k]))):
+            l = self.val.liga(k, jetzt, neu=False)
+            if l is None and frei and jetzt - self.val.lager.get(k, (0,))[0] > 2 * 3600: l = self.val.liga(k, jetzt); frei = l is None      # die Prüfung selbst kostet nichts
+            for s in ligen[k] if l else []:
+                if sum(abs(t["start"] - s.start) < 1800 for t in heute) < 3: wahl += [(t.chance * t.quote, s, t) for t in self.val.tipps(s, l)[:1]]
+        for _, s, t in sorted(wahl, key=lambda x: -x[0]):
+            self.lern.merke(s, t, jetzt)
+            if self.sende(s, t, jetzt, self.hintergrund(s, jetzt)): return
 
     def tagestipp(self, alle, jetzt):
         d = uhr.de(jetzt); tag = d.strftime("%Y-%m-%d")
         if not 10 <= d.hour < 13 or self.db.merker("tagestipp") == tag or self.pausiert() or "SCHEINE" not in N.BEREIT or self.plan_tag != tag: return
         wahl = []; kand = [s for s in alle.values() if s.phase == "vor" and s.start - jetzt > 3600]
-        for s in sorted(kand, key=lambda s: (-RANG(s.kuerzel), s.start))[:12]:
+        if not self.ersatz:      # zuerst echte Value aus dem Quotenvergleich (höchstens drei Ligen ansehen)
+            for k in sorted({s.kuerzel for s in kand if s.kuerzel in V.LIGA}, key=lambda k: (-RANG(k), k))[:3]:
+                try: l = self.val.liga(k, jetzt)
+                except fussball.DatenFehler as e: print(f"[Value] {e}"); break
+                for s in kand:
+                    if s.kuerzel == k and l: wahl += [(t.chance * t.quote + .1 * t.chance, s, t) for t in self.val.tipps(s, l, 1.0) if t.chance >= .45]
+        for s in [] if wahl else sorted(kand, key=lambda s: (-RANG(s.kuerzel), s.start))[:12]:
             if self.ersatz: wahl += [(t.chance, s, t) for t in R.ohne_quote(R.vorher(s, self.w.erwartung(s)))]; continue
             self.quoten(s, jetzt, 3 * 3600)
             if not self.w.markt(s): continue
@@ -215,6 +258,10 @@ class Motor:
         if self.sende(s, t, jetzt, self.hintergrund(s, jetzt)): self.db.merke("tagestipp", tag)
 
     # ── Auswertung ──────────────────────────────────────────────────
+    def lerne(self, jetzt):
+        """Alle beobachteten Tipps auswerten, auch die nicht geposteten."""
+        self.lern.werte_aus(self.plan, jetzt, self.api.statistik if not self.ersatz and self.api.rest > 1500 else None); self.lern.rechne(jetzt)
+
     def werte_aus(self, alle, jetzt):
         for t in self.db.frage("SELECT * FROM tipps WHERE status='offen' AND art NOT LIKE 'lz_%'"):
             s = alle.get(t["spiel"])
@@ -359,7 +406,7 @@ class Motor:
     # ── Schleife ────────────────────────────────────────────────────
     def runde(self, jetzt=None):
         jetzt = jetzt or time.time(); self.status = ""
-        for f in (self.tagesplan, self.vorquoten, self.ergebnisse, self.ergebnisse_fd, self.stil, self.beobachte, lambda j: self.werte_aus(self.plan, j), lambda j: self.vorher(self.plan, j), lambda j: self.tagestipp(self.plan, j), self.langzeit, self.tafel):
+        for f in (self.tagesplan, self.vorquoten, self.ergebnisse, self.ergebnisse_fd, self.stil, self.beobachte, lambda j: self.werte_aus(self.plan, j), self.lerne, lambda j: self.tagestipp(self.plan, j), lambda j: self.value(self.plan, j), lambda j: self.vorher(self.plan, j), self.langzeit, self.tafel):
             try: f(jetzt)
             except fussball.DatenFehler as e: self.status = f"Fehler: {e}"; print(f"[Live-Bot] {e}")
             except Exception: traceback.print_exc()      # ein Fehler in einem Teil stoppt die anderen nicht
@@ -368,7 +415,7 @@ class Motor:
         return n
 
     def laufe(self):
-        print("[Live-Bot] startet"); offen = N.starte(); geprueft = time.time()
+        print("[Live-Bot] startet"); self.val.pruefe(); offen = N.starte(); geprueft = time.time()
         while True:
             try:
                 if not offen and time.time() - geprueft > 280: offen = N.starte(); geprueft = time.time()   # wartet auf Kanal-Freigabe

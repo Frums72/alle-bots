@@ -146,7 +146,7 @@ tip("c", "gewonnen", dt(2026, 12, 30, 15)); tm.tafel(dt(2026, 12, 30, 15, 1)); a
 # Einheiten ohne feste Quote: Mindestquote aus dem Tipp (1.02 / 0.7 = 1.46); mit Quote zählt die Quote
 ez = lambda st_, q=None, c_=.7: dict(status=st_, quote=q, chance=c_, einsatz=.5)
 assert abs(statistik.einheiten([ez("gewonnen")]) - .23) < 1e-9 and abs(statistik.einheiten([ez("gewonnen", 2.0), ez("verloren")])) < 1e-9 and statistik.einheiten([]) is None
-d_ = edit[-1][2]; assert "+0,23 Einheiten" in d_["description"] and "**+0,23**" in d_["description"] and d_["fields"][5]["value"] == "**−0,04**" and "nur mit Quote" not in d_["footer"]["text"], d_
+d_ = edit[-1][2]; assert "### 💰 +2,30 €" in d_["description"] and "**+2,30 €**" in d_["description"] and d_["fields"][5]["value"] == "**−0,40 €**\naus 15 € Einsatz" and "nur mit Quote" not in d_["footer"]["text"], d_
 # Langzeit: die allerersten Tipps auch ohne Mittwoch, danach nur mittwochs; Datenausfall verbraucht die Woche nicht; offene stehen in der Tagesnachricht
 x.update(fertig=False, anteil=.5, meister={"1": .7, "2": .2, "3": .1}, top={"1": .95, "2": .75, "3": .3}, abstieg={"1": .01, "2": .2, "3": .79}, torjaeger={"9": .6}); N.sende = sende
 lz = neu(); post.clear(); L_alt = L.rechne; L.rechne = lambda *a: None; lz.langzeit(dt(2026, 12, 31, 10)); assert not post and lz.db.merker("lz_woche") is None
@@ -175,6 +175,55 @@ b = bsd.lies({**roh, "status": "finished", "period": "FT", "current_minute": Non
 b = bsd.lies({**roh, "status": "2nd_half", "period": "2T"}); assert b.phase == "hz2"
 b = bsd.lies({**roh, "status": "aet", "period": "", "home_score": 1, "extra_time_score": {"home": 1, "away": 0}}); assert A("sieg", 0, "h", b) is False and A("ueber", 2.5, "", b) is False
 assert bsd.lies({**roh, "league_id": 31}) is None and bsd.lies({**roh, "status": "postponed"}).phase == "abgesagt" and bsd.lies({**roh, "period": None}).phase == "unterbrochen"
+# Lernen: falsche Art wird gebremst, gute bleibt, nicht gepostete zählen mit
+from livebot import lernen, value as V
+ln = lambda p, q, n: [(p, i < q * n, t0 - i * 3600) for i in range(n)]
+assert abs(lernen.verschiebung([], t0)) < 1e-9 and lernen.verschiebung(ln(.75, .55, 80), t0) < -.2 and abs(lernen.verschiebung(ln(.75, .75, 80), t0)) < .03 and lernen.verschiebung(ln(.75, 0, 3), t0) > -.1 and lernen.verschiebung(ln(.7, .9, 200), t0) > .2
+ld = speicher.Speicher(":memory:"); ld.neu(spiel="alt", art="tore", markt="ueber", linie=2.5, seite="", chance=.7, zeit=t0, start=t0, status="gewonnen", fertig=t0); le = lernen.Lernen(ld); lernen.Lernen(ld); assert le.anzahl() == 1
+for i in range(120): le.merke(S(0, 0, id=f"x{i}", start=t0 - 7000), RR.Tipp("tore", "ueber", 2.5, "", "", .78), t0); le.merke(S(id=f"x{i}", start=t0 - 7000), RR.Tipp("torflut", "ueber", .5, "", "", .7), t0)
+le.werte_aus({f"x{i}": S(1 + (i % 2) * 2, 0, "ende", 90, id=f"x{i}") for i in range(120)}, t0); assert le.anzahl() == 241 and not le.offen(t0)
+g_, b_ = (le.korrigiere(RR.Tipp(a, "ueber", 2.5, "", "", .75), t0 + 4000).chance for a in ("torflut", "tore")); assert g_ > .78 and b_ < motor.MIN_LIVE, (g_, b_)
+le.merke(S(id="weg", start=t0 - 41 * 3600), RR.Tipp("tore", "ueber", 2.5, "", "", .7), t0); le.werte_aus({}, t0); assert not le.offen(t0)
+assert alle and len(t.db.frage("SELECT * FROM schatten WHERE treffer IS NOT NULL")) > len(alle); print(len(t.db.frage("SELECT * FROM schatten")), "Situationen beobachtet bei", len(alle), "Tipps")
+# Quotenvergleich
+assert abs(sum(V.fair([2.0, 3.6, 3.9])) - 1) < 1e-6 and V.fair([1.9, 1.9]) == V.fair([1.9, 1.9]) and abs(V.fair([1.9, 1.9])[0] - .5) < 1e-6
+def ang(start, heim, gast, h2h, ueber, scharf=((2.0, 3.6, 3.9), (1.95, 1.95)), alt=0):
+    z_ = lambda x: datetime.datetime.fromtimestamp(x, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    b_ = lambda k, a, u, z=0: {"key": k, "last_update": z_(start - 3600 - z), "markets": [{"key": "h2h", "outcomes": [{"name": n, "price": p} for n, p in zip((heim, gast, "Draw"), (a[0], a[2], a[1]))]}, {"key": "totals", "outcomes": [{"name": n, "price": p, "point": 2.5} for n, p in zip(("Over", "Under"), u)]}]}
+    return {"home_team": heim, "away_team": gast, "commence_time": z_(start), "bookmakers": ([b_("pinnacle", *scharf)] if scharf else []) + [b_("betfair_ex_eu", (9, 9, 9), (9, 9))] + [b_(f"b{i}", h2h, u) for i, u in enumerate(ueber)] + [b_("alt", (5, 5, 5), (5, 5), 4000)]}
+vs = S(phase="vor", mi=0, start=t0 + 7200); vs.heim.name, vs.gast.name = "Borussia Dortmund", "RB Leipzig"
+vv = V.Value(speicher.Speicher(":memory:")); f_ = lambda ue, **k: vv.tipps(vs, [ang(t0 + 7200, "Dortmund", "RB Leipzig", (1.9, 3.4, 3.7), ue, **k)])
+x_ = f_([(2.12, 1.7), (2.10, 1.75), (1.9, 1.85), (1.88, 1.9)]); assert len(x_) == 1 and x_[0].quote == 2.10 and x_[0].text == "Über 2,5 Tore" and abs(x_[0].chance - .5) < 1e-6, x_
+assert not f_([(2.12, 1.7), (1.95, 1.75), (1.9, 1.85), (1.88, 1.9)]) and not f_([(2.6, 1.7)] * 4) and not f_([(2.12, 1.7)] * 3)      # Ausreißer, unglaubwürdig, zu wenige Anbieter
+assert not vv.tipps(S(phase="vor", start=t0 + 7200), [ang(t0 + 7200, "Dortmund", "RB Leipzig", (1.9, 3.4, 3.7), [(2.1, 1.7)] * 4)]) and RR.einsatz(x_[0]) == 1.5 and "VALUE BET" in N.tipp(vs, x_[0])["description"] and "Value +5 %" in N.tipp(vs, x_[0])["description"] and "Value" not in N.fertig(N.tipp(vs, x_[0]), "gewonnen")["description"].replace("VALUE BET", "")
+# Ganzer Samstag mit Quotenvergleich: Value-Tipps kommen, Punkte reichen, schlechte Live-Quoten werden abgelehnt
+os.environ["ODDS_API_KEY"] = "test"; abfragen = []; UM = {v: k for k, v in V.LIGA.items()}; LIVEQ = [1.60]
+class Antw:
+    def __init__(self, x, code=200): self.x, self.status_code = x, code; self.headers = {"x-requests-remaining": str(500 - sum(abfragen)), "x-requests-last": str(abfragen[-1] if abfragen else 0)}
+    def json(self): return self.x
+def get_(url, params=None, **k):
+    lg = UM[url.split("/")[-2]]; abfragen.append(len(params["markets"].split(","))); aus = []
+    for i, (st, l) in SPIELE.items():
+        if l != lg or st < UHR[0] - 7200: continue
+        e = ang(st, f"Heim", f"Gast", (1.9, 3.4, 3.7), [(2.08, 1.7)] * 5)
+        if params["markets"] == "totals":
+            for b in e["bookmakers"]: b["last_update"] = "2026-12-19T12:00:00Z"; b["markets"] = [{"key": "totals", "outcomes": [{"name": n, "price": LIVEQ[0], "point": p} for n in ("Over", "Under")]} for p in (.5, 1.5, 2.5, 3.5, 4.5)]
+        aus.append(e)
+    return Antw(aus)
+import types; V.requests = types.SimpleNamespace(get=get_, RequestException=OSError)
+def samstag(q):
+    abfragen.clear(); LIVEQ[0] = q; random.seed(1); SPIELE.clear(); TORE.clear(); UHR[0] = morgens
+    for h, n in ((5, 6), (6.5, 14), (7, 20), (9.5, 8), (12, 10), (13, 5)):
+        for _ in range(n): i = str(100 + len(SPIELE)); SPIELE[i] = (morgens + h * 3600, random.choice(["ger.1", "eng.1", "eng.3", "sco.1", "ita.1", "bel.1"])); TORE[i] = [(random.randint(1, 90), random.choice("ha")) for _ in range(random.randint(0, 5))]
+    m = motor.Motor(speicher.Speicher(":memory:"), W, api=Sim()); m.val.ausgabe = lambda j: 60 - sum(abfragen); aus = io.StringIO()
+    with contextlib.redirect_stdout(aus):
+        while UHR[0] < morgens + 17 * 3600: m.runde(UHR[0]); UHR[0] += 60
+    return m, m.db.frage("SELECT * FROM tipps WHERE art NOT LIKE 'lz_%'"), aus.getvalue()
+m_, gut, log_ = samstag(1.60); va = [x for x in gut if x["art"] == "value"]; lv = [x for x in gut if x["kanal"] == "LIVE"]
+print(f"Samstag mit Vergleich: {len(va)} Value, {len(lv)} live ({sum(bool(x['quote']) for x in lv)} mit echter Quote), {sum(abfragen)} Punkte"); assert 4 <= len(va) <= motor.VORHER_TAG and sum(abfragen) <= 60 and all(x["status"] != "offen" and x["quote"] for x in va) and any(x["quote"] == 1.6 for x in lv) and sum(x["art"] == "tagestipp" for x in gut) == 1 and len({x["spiel"] for x in gut if x["kanal"] == "SCHEINE"}) == sum(x["kanal"] == "SCHEINE" for x in gut), va
+m_, sch, log_ = samstag(1.05); assert "zu klein" in log_ and not any(x["quote"] == 1.05 for x in sch)
+V.requests.get = lambda *a, **k: Antw({"error_code": "OUT_OF_USAGE_CREDITS"}, 401); m_, sch, log_ = samstag(1.6); assert log_.count("OUT_OF_USAGE_CREDITS") <= 4 and "test" not in log_ and any(x["art"] == "vztore" for x in sch) and any(x["kanal"] == "LIVE" for x in sch)
+del os.environ["ODDS_API_KEY"]
 # Verlängerung, unterbrochen
 s = S(3, 2, "ende", 120); s.nach90 = (2, 2); assert A("ueber", 4.5, "", s) is False and A("sieg", 0, "h", s) is False
 assert A("hz1", .5, "", S(0, 0, "unterbrochen", 20)) is None
