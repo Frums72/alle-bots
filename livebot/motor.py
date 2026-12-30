@@ -230,7 +230,9 @@ class Motor:
         wahl = []; frei = True
         for k in sorted(ligen, key=lambda k: (-RANG(k), -len(ligen[k]))):
             l = self.val.liga(k, jetzt, neu=False)
-            if l is None and frei and jetzt - self.val.lager.get(k, (0,))[0] > 2 * 3600: l = self.val.liga(k, jetzt); frei = l is None      # die Prüfung selbst kostet nichts
+            if l is None and frei and jetzt - self.val.lager.get(k, (0,))[0] > (2400 if self.val.ausgabe(jetzt) > 20 else 7200):
+                l = self.val.liga(k, jetzt); frei = l is None
+                if l: print(f"[Value] {k}: " + (", ".join(self.val.bericht(s, l) for s in ligen[k])))      # die Prüfung selbst kostet nichts
             for s in ligen[k] if l else []:
                 if sum(abs(t["start"] - s.start) < 1800 for t in heute) < 3: wahl += [(t.chance * t.quote, s, t) for t in self.val.tipps(s, l)[:1]]
         for _, s, t in sorted(wahl, key=lambda x: -x[0]):

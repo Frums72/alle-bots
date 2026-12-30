@@ -127,6 +127,11 @@ class Value:
             aus.append(t)
         return sorted(aus, key=lambda t: -(t.chance * t.quote + .05 * t.chance))
 
+    def bericht(self, s, liste):
+        """Kurz fürs Log: gefunden? beste Value (Quote mal Chance)?"""
+        e = passend(liste, s); b = bewerte(e) if e else []
+        return f"{s.heim.name}-{s.gast.name} " + (f"{max(p * q for _, _, _, p, q, _ in b):.3f}" + ("" if any(x[5] for x in b) else " (Mittelwert)") if b else "keine Quoten" if e else "NICHT GEFUNDEN")
+
     def live_quote(self, s, t, jetzt):
         """Echte Live-Quote für 'Über x Tore'. None, wenn es keine passende gibt."""
         if t.markt != "ueber" or s.kuerzel not in LIGA or not self.an() or self.ausgabe(jetzt) < (4 if uhr.de(jetzt).hour < 18 else 1): return None      # nachmittags Punkte für die Vorschau aufheben
