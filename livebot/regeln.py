@@ -9,7 +9,7 @@ from . import modell as M
 ARTEN = {  # Kürzel: (Name in der Statistik, Kanal)
     "torwart":  ("0:0-Alarm", "LIVE"), "torflut": ("Torflut", "LIVE"), "tore": ("Tore 2. Halbzeit", "LIVE"), "comeback": ("Comeback", "LIVE"),
     "druck":    ("Druckphase", "LIVE"), "ecken": ("Ecken", "LIVE"), "karten": ("Karten", "LIVE"), "rotkarte": ("Überzahl", "LIVE"), "hz1tore": ("Tor in Halbzeit 1", "LIVE"),
-    "vztore":   ("Vor dem Spiel", "SCHEINE"), "value": ("Value", "SCHEINE"), "tagestipp": ("Tipp des Tages", "SCHEINE"),
+    "vztore":   ("Vor dem Spiel", "SCHEINE"), "value": ("Vor dem Spiel", "SCHEINE"), "tagestipp": ("Tipp des Tages", "SCHEINE"),
     "lz_meister": ("Langzeit", "LANGZEIT"), "lz_top": ("Langzeit", "LANGZEIT"), "lz_abstieg": ("Langzeit", "LANGZEIT"), "lz_torjaeger": ("Langzeit", "LANGZEIT"),
 }
 MAX = 0.84

@@ -3,7 +3,7 @@
 Jede Minute eine Live-Liste, dazu Statistiken der interessantesten Spiele. Quoten werden kurz vor
 Anpfiff geholt. Fällt die Hauptquelle aus, laufen Scheine und Langzeit über football-data.org weiter.
 """
-import copy, json, os, threading, time, traceback
+import copy, json, math, os, threading, time, traceback
 from . import bild, fdorg, fussball, langzeit as L, nachricht as N, regeln as R, statistik, uhr, value as V
 from .bsd import Bsd
 from .lernen import Lernen
@@ -12,12 +12,16 @@ from .wissen import Wissen
 
 TAKT = 60
 MAX_STUNDE = int(os.environ.get("LIVE_MAX_PRO_STUNDE", 3))
+MAX_KURZ = 6                        # ... und so viele, wenn heute nur kurz gespielt wird
+ZIEL_TAG = 12                       # so viele Live-Tipps soll ein Tag ungefähr bringen
 MAX_ART_TAG = int(os.environ.get("LIVE_MAX_PRO_ART", 5))
 MAX_SPIEL = 1                       # ein Live-Tipp pro Spiel
 ABSTAND = 5 * 60                    # so lange Pause zwischen zwei Live-Tipps
 MAX_HIGH = 2                        # Highbets am Tag
 MIN_LIVE = .70                      # nur Live-Tipps ab dieser Chance
 VORHER_TAG = int(os.environ.get("VORHER_MAX_PRO_TAG", 6))
+VORAB_ZIEL = 4                      # so viele Tipps vorab, auch ohne Value: dann nur zu fast fairen Quoten
+FAST_FAIR = .985
 OHNE_VERGLEICH = 2                  # davon höchstens so viele ohne Quotenvergleich (im Rückblick rund 7 % Minus)
 LIVE_AB = .97                       # echte Live-Quote mal Chance mindestens so hoch
 TOP = {"ger.1", "eng.1", "esp.1", "ita.1", "fra.1", "uefa.champions", "ger.dfb_pokal"}
@@ -88,6 +92,12 @@ class Motor:
         if s.phase == "pause": return False
         return s.minute + (0 if s.phase == "hz1" else 15) < (jetzt - s.start) / 60 - (12 if s.phase == "hz1" else 20)
 
+    def pro_stunde(self, jetzt):
+        """Wenig Spielzeit am Tag? Dann mehr Live-Tipps pro Stunde, damit trotzdem genug zusammenkommt."""
+        zeit = {z for s in self.plan.values() if s.phase not in ("ende", "abgesagt") for z in range(int(max(jetzt, s.start + 600) // 600), int((s.start + 93 * 60) // 600))}
+        da = self.db.frage("SELECT COUNT(*) n FROM tipps WHERE zeit>=? AND " + R.NUR_LIVE, self.tagesanfang(jetzt))[0]["n"]
+        return max(MAX_STUNDE, min(MAX_KURZ, math.ceil((ZIEL_TAG - da) / max(1, len(zeit) / 6)))) if zeit else MAX_STUNDE
+
     def beobachte(self, jetzt):
         """Live-Liste holen und bis zu zehn der interessantesten Spiele genau ansehen."""
         if self.ersatz or not any(-300 < jetzt - s.start < 170 * 60 and s.phase not in ("ende", "abgesagt") for s in self.plan.values()): return
@@ -101,7 +111,7 @@ class Motor:
         if self.pausiert() or "LIVE" not in N.BEREIT: return
         tipps = self.db.frage("SELECT spiel, zeit FROM tipps WHERE zeit>? AND " + R.NUR_LIVE, jetzt - 6 * 3600)
         # Gerade kein Platz für einen Tipp? Dann mit übrigen Abfragen trotzdem zuschauen und lernen
-        zu = sum(jetzt - x["zeit"] < 3600 for x in tipps) >= MAX_STUNDE or any(jetzt - x["zeit"] < ABSTAND for x in tipps)
+        zu = sum(jetzt - x["zeit"] < 3600 for x in tipps) >= self.pro_stunde(jetzt) or any(jetzt - x["zeit"] < ABSTAND for x in tipps)
         if zu and self.api.rest < 3000: return
         def wert(s): return RANG(s.kuerzel) + min(1, (jetzt - self.geprueft.get(s.id, 0)) / 900) + (.3 if s.summe == 0 and s.minute >= 25 or s.summe >= 3 else 0) + (.2 if abs(s.heim.tore - s.gast.tore) == 1 else 0)
         kand = [s for s in da.values() if s.laeuft and 10 <= s.minute <= 78 and not self.haengt(s, jetzt) and jetzt - self.geprueft.get(s.id, 0) > (600 if zu else 170) and (zu or sum(x["spiel"] == s.id for x in tipps) < MAX_SPIEL)]
@@ -165,7 +175,7 @@ class Motor:
             moeglich[s.id] = R.live(s, self.w.erwartung(s), self.w.erw_ecken_karten(s))
             for t in moeglich[s.id]: self.lern.merke(s, t, jetzt); self.lern.korrigiere(t, jetzt)
         tipps = self.db.frage("SELECT spiel, art, zeit, einsatz FROM tipps WHERE zeit>? AND " + R.NUR_LIVE, min(heute, jetzt - 6 * 3600))
-        if sum(jetzt - t["zeit"] < 3600 for t in tipps) >= MAX_STUNDE or any(jetzt - t["zeit"] < ABSTAND for t in tipps): return
+        if sum(jetzt - t["zeit"] < 3600 for t in tipps) >= self.pro_stunde(jetzt) or any(jetzt - t["zeit"] < ABSTAND for t in tipps): return
         wahl = []; high = sum(R.ist_high(t["einsatz"], t["art"]) and t["zeit"] >= heute for t in tipps)
         for s in (alle[i] for i in moeglich):
             meine = [t for t in tipps if t["spiel"] == s.id]
@@ -234,7 +244,10 @@ class Motor:
                 l = self.val.liga(k, jetzt); frei = l is None
                 if l: print(f"[Value] {k}: " + (", ".join(self.val.bericht(s, l) for s in ligen[k])))      # die Prüfung selbst kostet nichts
             for s in ligen[k] if l else []:
-                if sum(abs(t["start"] - s.start) < 1800 for t in heute) < 3: wahl += [(t.chance * t.quote, s, t) for t in self.val.tipps(s, l)[:1]]
+                if sum(abs(t["start"] - s.start) < 1800 for t in heute) < 4:
+                    w = self.val.tipps(s, l)
+                    if not w and len(heute) < VORAB_ZIEL and s.start - jetzt < 100 * 60: w = [t for t in self.val.tipps(s, l, FAST_FAIR) if t.chance >= .5]
+                    wahl += [(t.chance * t.quote, s, t) for t in w[:1]]
         for _, s, t in sorted(wahl, key=lambda x: -x[0]):
             self.lern.merke(s, t, jetzt)
             if self.sende(s, t, jetzt, self.hintergrund(s, jetzt)): return

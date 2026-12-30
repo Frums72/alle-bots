@@ -199,7 +199,7 @@ assert not vv.tipps(S(phase="vor", start=t0 + 7200), [ang(t0 + 7200, "Dortmund",
 hs_ = S(phase="vor", start=t0 + 7200); hs_.heim.name, hs_.gast.name = "St. Johnstone", "Heart of Midlothian"; an_ = lambda a, b, d=0: ang(t0 + 7200 + d, a, b, (1.9, 3.4, 3.7), [(2.1, 1.7)] * 4)
 assert V.passend([an_("Kilmarnock", "Falkirk"), an_("St Johnstone", "Hearts")], hs_)["away_team"] == "Hearts" and V.passend([an_("Kilmarnock", "Hearts")], hs_) is None and V.passend([an_("St Johnstone", "Hearts", 6000)], hs_) is None
 # Ganzer Samstag mit Quotenvergleich: Value-Tipps kommen, Punkte reichen, schlechte Live-Quoten werden abgelehnt
-os.environ["ODDS_API_KEY"] = "test"; abfragen = []; UM = {v: k for k, v in V.LIGA.items()}; LIVEQ = [1.60]
+os.environ["ODDS_API_KEY"] = "test"; abfragen = []; UM = {v: k for k, v in V.LIGA.items()}; LIVEQ = [1.60]; VORQ = [2.08]; PLAN = [((5, 6), (6.5, 14), (7, 20), (9.5, 8), (12, 10), (13, 5))]
 class Antw:
     def __init__(self, x, code=200): self.x, self.status_code = x, code; self.headers = {"x-requests-remaining": str(500 - sum(abfragen)), "x-requests-last": str(abfragen[-1] if abfragen else 0)}
     def json(self): return self.x
@@ -207,7 +207,7 @@ def get_(url, params=None, **k):
     lg = UM[url.split("/")[-2]]; abfragen.append(len(params["markets"].split(","))); aus = []
     for i, (st, l) in SPIELE.items():
         if l != lg or st < UHR[0] - 7200: continue
-        e = ang(st, f"Heim", f"Gast", (1.9, 3.4, 3.7), [(2.08, 1.7)] * 5)
+        e = ang(st, f"Heim", f"Gast", (1.9, 3.4, 3.7), [(VORQ[0], 1.7)] * 5)
         if params["markets"] == "totals":
             for b in e["bookmakers"]: b["last_update"] = "2026-12-19T12:00:00Z"; b["markets"] = [{"key": "totals", "outcomes": [{"name": n, "price": LIVEQ[0], "point": p} for n in ("Over", "Under")]} for p in (.5, 1.5, 2.5, 3.5, 4.5)]
         aus.append(e)
@@ -215,7 +215,7 @@ def get_(url, params=None, **k):
 import types; V.requests = types.SimpleNamespace(get=get_, RequestException=OSError)
 def samstag(q):
     abfragen.clear(); LIVEQ[0] = q; random.seed(1); SPIELE.clear(); TORE.clear(); UHR[0] = morgens
-    for h, n in ((5, 6), (6.5, 14), (7, 20), (9.5, 8), (12, 10), (13, 5)):
+    for h, n in PLAN[0]:
         for _ in range(n): i = str(100 + len(SPIELE)); SPIELE[i] = (morgens + h * 3600, random.choice(["ger.1", "eng.1", "eng.3", "sco.1", "ita.1", "bel.1"])); TORE[i] = [(random.randint(1, 90), random.choice("ha")) for _ in range(random.randint(0, 5))]
     m = motor.Motor(speicher.Speicher(":memory:"), W, api=Sim()); m.val.ausgabe = lambda j: 60 - sum(abfragen); aus = io.StringIO()
     with contextlib.redirect_stdout(aus):
@@ -224,7 +224,11 @@ def samstag(q):
 m_, gut, log_ = samstag(1.60); va = [x for x in gut if x["art"] == "value"]; lv = [x for x in gut if x["kanal"] == "LIVE"]
 print(f"Samstag mit Vergleich: {len(va)} Value, {len(lv)} live ({sum(bool(x['quote']) for x in lv)} mit echter Quote), {sum(abfragen)} Punkte"); assert 4 <= len(va) <= motor.VORHER_TAG and sum(abfragen) <= 60 and all(x["status"] != "offen" and x["quote"] for x in va) and any(x["quote"] == 1.6 for x in lv) and sum(x["art"] == "tagestipp" for x in gut) == 1 and len({x["spiel"] for x in gut if x["kanal"] == "SCHEINE"}) == sum(x["kanal"] == "SCHEINE" for x in gut), va
 m_, sch, log_ = samstag(1.05); assert "zu klein" in log_ and not any(x["quote"] == 1.05 for x in sch)
-V.requests.get = lambda *a, **k: Antw({"error_code": "OUT_OF_USAGE_CREDITS"}, 401); m_, sch, log_ = samstag(1.6); assert log_.count("OUT_OF_USAGE_CREDITS") <= 4 and "test" not in log_ and any(x["art"] == "vztore" for x in sch) and any(x["kanal"] == "LIVE" for x in sch)
+# Nur ein Abend mit Spielen und keine Value: mehr Live-Tipps pro Stunde, Vorab-Tipps zu fast fairen Quoten
+PLAN[0] = ((12, 6), (12.25, 6), (12.75, 3)); VORQ[0] = 1.98; m_, ab_, log_ = samstag(1.60); lv = sorted(x["zeit"] for x in ab_ if x["kanal"] == "LIVE"); va = [x for x in ab_ if x["art"] == "value"]; dichte = max(sum(0 <= b - a < 3600 for b in lv) for a in lv)
+print(f"Kurzer Abend: {len(va)} vorab, {len(lv)} live, höchstens {dichte} pro Stunde"); assert 3 <= len(va) <= motor.VORAB_ZIEL and 3 < dichte <= motor.MAX_KURZ and all(b - a >= 300 for a, b in zip(lv, lv[1:])) and len(lv) <= 14 and all("VALUE" not in x["embed"] for x in va)
+VORQ[0] = 1.90; assert not [x for x in samstag(1.6)[1] if x["art"] == "value"]; VORQ[0] = 2.08      # schlechte Quoten: lieber kein Tipp
+PLAN[0] = ((5, 6), (6.5, 14), (7, 20), (9.5, 8), (12, 10), (13, 5)); V.requests.get = lambda *a, **k: Antw({"error_code": "OUT_OF_USAGE_CREDITS"}, 401); m_, sch, log_ = samstag(1.6); assert log_.count("OUT_OF_USAGE_CREDITS") <= 4 and "test" not in log_ and any(x["art"] == "vztore" for x in sch) and any(x["kanal"] == "LIVE" for x in sch)
 del os.environ["ODDS_API_KEY"]
 # Verlängerung, unterbrochen
 s = S(3, 2, "ende", 120); s.nach90 = (2, 2); assert A("ueber", 4.5, "", s) is False and A("sieg", 0, "h", s) is False

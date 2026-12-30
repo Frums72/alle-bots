@@ -103,7 +103,7 @@ def _huelle(zeilen, farbe):
 
 
 def tipp(s, t, infos=()):
-    live = s.phase != "vor"; e = einsatz(t); high = regeln.ist_high(e, t.art); titel = "LIVE HIGHBET 🔥" if high else "LIVE FREE BET" if live else "FREE BET DES TAGES" if t.art == "tagestipp" else "VALUE BET" if t.art == "value" else "FREE BET"
+    live = s.phase != "vor"; e = einsatz(t); high = regeln.ist_high(e, t.art); titel = "LIVE HIGHBET 🔥" if high else "LIVE FREE BET" if live else "FREE BET DES TAGES" if t.art == "tagestipp" else "VALUE BET" if t.art == "value" and t.quote * t.chance >= 1.01 else "FREE BET"
     z = [f"{EMOJI['red']} **{titel}**", "", f"🎯 **{kurz(t.text)}** {quote(t)}", f"⚽ {s.heim.name} {s.stand if live else '-'} {s.gast.name}", f"🏆 {fussball.liga_land(s.kuerzel, s.liga).replace('/', ' / ')}"]
     if not live: z.append(f"⌚️ <t:{int(s.start)}:t>")
     z.append(f"{EMOJI['cash']} {e:g}/10" + (" (Live)" if live else "") if not high else f"{EMOJI['cash']} **{e:g}/10** (Live)")
